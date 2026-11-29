@@ -153,6 +153,16 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("autoPurge", true)
         set(v) = sp.edit().putBoolean("autoPurge", v).apply()
 
+    /** tmavé písmo na světlých kartách (jinak světlé písmo) */
+    var darkText: Boolean
+        get() = sp.getBoolean("darkText", false)
+        set(v) = sp.edit().putBoolean("darkText", v).apply()
+
+    /** vlastní obrázek pozadí v soukromé složce aplikace */
+    var customBg: Boolean
+        get() = sp.getBoolean("customBg", false)
+        set(v) = sp.edit().putBoolean("customBg", v).apply()
+
     /** zobrazení v dlaždicích místo seznamu */
     var tiles: Boolean
         get() = sp.getBoolean("tiles", false)

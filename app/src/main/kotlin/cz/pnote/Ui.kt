@@ -4,7 +4,13 @@ import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -18,6 +24,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.text.SimpleDateFormat
@@ -30,14 +37,31 @@ import kotlin.math.roundToInt
 /** Vzhled PNote: měděná hnědá RAL 8004, akcenty RAL 5026 (modrá) a RAL 3032 (rubínová), písmo jen Regular. */
 object P {
     const val BG = 0xFF945847.toInt()          // RAL 8004 Měděná hnědá
-    const val SURFACE = 0xFF7F4A3B.toInt()     // tmavší měď – karty
-    const val SURFACE_HI = 0xFF6E3F32.toInt()
-    const val LINE = 0xFFA9705E.toInt()
-    const val TEXT = 0xFFFFF6F1.toInt()
-    const val DIM = 0xFFF1D5CA.toInt()
     const val BLUE = 0xFF0B2751.toInt()        // RAL 5026 Perleťová noční modrá
     const val RUBY = 0xFF7B1A24.toInt()        // RAL 3032 Perleťově rubínová
     const val ON_ACCENT = 0xFFFFFFFF.toInt()
+
+    // Barvy podle volby písma (Nastavení › Vzhled)
+    var SURFACE = 0
+        private set
+    var SURFACE_HI = 0
+        private set
+    var LINE = 0
+        private set
+    var TEXT = 0
+        private set
+    var DIM = 0
+        private set
+    var darkText = false
+        private set
+
+    /** vlastní obrázek pozadí, null = měděná hnědá */
+    var background: Bitmap? = null
+        private set
+
+    /** zvýší se po každé změně vzhledu – otevřené obrazovky se podle toho překreslí */
+    var version = 0
+        private set
 
     // Velikosti písma (sp)
     const val SIZE_NAME = 24f      // názvy
@@ -53,8 +77,57 @@ object P {
         if (::head.isInitialized) return
         head = ctx.resources.getFont(R.font.space_grotesk_regular)
         body = ctx.resources.getFont(R.font.inter_regular)
+        reload(ctx)
+    }
+
+    fun reload(ctx: Context) {
+        val prefs = Prefs(ctx)
+        darkText = prefs.darkText
+        if (darkText) {
+            SURFACE = 0xFFF6E8E1.toInt()     // světlá měď – karty
+            SURFACE_HI = 0xFFE5CDC1.toInt()
+            LINE = 0xFFC79A88.toInt()
+            TEXT = 0xFF24130D.toInt()
+            DIM = 0xFF4E3126.toInt()
+        } else {
+            SURFACE = 0xFF7F4A3B.toInt()     // tmavší měď – karty
+            SURFACE_HI = 0xFF6E3F32.toInt()
+            LINE = 0xFFA9705E.toInt()
+            TEXT = 0xFFFFF6F1.toInt()
+            DIM = 0xFFF1D5CA.toInt()
+        }
+        background = if (prefs.customBg) Backgrounds.load(ctx) else null
+        version++
     }
 }
+
+/** Obrázek roztažený přes celou plochu (ořez na střed) + lehké ztmavení/zesvětlení kvůli čitelnosti. */
+class CropDrawable(private val bmp: Bitmap, private val overlay: Int) : Drawable() {
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val m = Matrix()
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        if (b.isEmpty) return
+        val s = max(b.width() / bmp.width.toFloat(), b.height() / bmp.height.toFloat())
+        m.reset()
+        m.setScale(s, s)
+        m.postTranslate(b.left + (b.width() - bmp.width * s) / 2f, b.top + (b.height() - bmp.height * s) / 2f)
+        canvas.save()
+        canvas.clipRect(b)
+        canvas.drawBitmap(bmp, m, paint)
+        canvas.drawColor(overlay)
+        canvas.restore()
+    }
+
+    override fun setAlpha(alpha: Int) {}
+    override fun setColorFilter(colorFilter: ColorFilter?) {}
+    @Deprecated("Drawable API")
+    override fun getOpacity(): Int = PixelFormat.OPAQUE
+}
+
+fun appBackground(): Drawable =
+    P.background?.let { CropDrawable(it, if (P.darkText) 0x55FFFFFF else 0x55000000) } ?: ColorDrawable(P.BG)
 
 const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
 const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -119,8 +192,12 @@ fun Context.checkBox(checked: Boolean, onClick: () -> Unit) = label(if (checked)
 
 /** Obsah pod systémovými lištami a klávesnicí (edge-to-edge na všech verzích). */
 fun Activity.edgeToEdge(root: View) {
+    root.background = appBackground()
     if (Build.VERSION.SDK_INT >= 30) {
         window.setDecorFitsSystemWindows(false)
+        val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+            WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(if (P.darkText) light else 0, light)
     } else {
         legacyFullscreenFlags()
     }
@@ -138,9 +215,11 @@ fun Activity.edgeToEdge(root: View) {
 
 @Suppress("DEPRECATION")
 private fun Activity.legacyFullscreenFlags() {
-    window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+    var flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
         View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
         View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+    if (P.darkText) flags = flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+    window.decorView.systemUiVisibility = flags
 }
 
 @Suppress("DEPRECATION")

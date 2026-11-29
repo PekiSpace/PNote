@@ -26,6 +26,7 @@ class EditorActivity : Activity() {
     }
 
     private lateinit var db: NoteDb
+    private var themeVersion = 0
     private lateinit var note: Note
     private lateinit var titleEdit: EditText
     private lateinit var bodyEdit: EditText
@@ -44,6 +45,7 @@ class EditorActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         P.init(this)
+        themeVersion = P.version
         db = NoteDb.get(this)
 
         val id = savedInstanceState?.getLong(EXTRA_ID, 0L)?.takeIf { it != 0L }
@@ -380,6 +382,11 @@ class EditorActivity : Activity() {
         }
         closed = true
         finish()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (themeVersion != P.version) recreate()
     }
 
     override fun onPause() {

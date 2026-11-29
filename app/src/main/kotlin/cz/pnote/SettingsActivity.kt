@@ -14,6 +14,7 @@ class SettingsActivity : Activity() {
     companion object {
         private const val REQ_EXPORT = 1
         private const val REQ_IMPORT = 2
+        private const val REQ_BG = 3
     }
 
     private lateinit var db: NoteDb
@@ -56,6 +57,33 @@ class SettingsActivity : Activity() {
 
     private fun render() {
         content.removeAllViews()
+
+        // Vzhled
+        content.addView(section("Vzhled", "Pozadí může být vlastní obrázek z telefonu. Zůstává jen v aplikaci.") { box ->
+            box.addView(label("Pozadí", P.SIZE_LABEL, P.DIM), lp(MATCH, WRAP).apply { bottomMargin = dp(6) })
+            val bg = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            bg.addView(pill("Měděná hnědá", active = !prefs.customBg) {
+                Backgrounds.clear(this)
+                prefs.customBg = false
+                themeChanged()
+            }, lp(WRAP, WRAP).apply { rightMargin = dp(8) })
+            bg.addView(pill(if (prefs.customBg) "Jiný obrázek" else "Vlastní obrázek", active = prefs.customBg) {
+                pickBackground()
+            })
+            box.addView(bg)
+
+            box.addView(label("Písmo", P.SIZE_LABEL, P.DIM), lp(MATCH, WRAP).apply { topMargin = dp(14); bottomMargin = dp(6) })
+            val font = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            font.addView(pill("Světlé", active = !prefs.darkText) {
+                prefs.darkText = false
+                themeChanged()
+            }, lp(WRAP, WRAP).apply { rightMargin = dp(8) })
+            font.addView(pill("Tmavé", active = prefs.darkText) {
+                prefs.darkText = true
+                themeChanged()
+            })
+            box.addView(font)
+        })
 
         // Řazení
         content.addView(section("Řazení", "Připnuté poznámky jsou vždy nahoře.") { box ->
@@ -133,6 +161,20 @@ class SettingsActivity : Activity() {
         return row
     }
 
+    private fun themeChanged() {
+        P.reload(this)
+        recreate()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun pickBackground() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        startActivityForResult(i, REQ_BG)
+    }
+
     @Suppress("DEPRECATION")
     private fun export() {
         val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -161,6 +203,14 @@ class SettingsActivity : Activity() {
         if (resultCode != RESULT_OK) return
         try {
             when (requestCode) {
+                REQ_BG -> {
+                    if (Backgrounds.import(this, uri)) {
+                        prefs.customBg = true
+                        themeChanged()
+                    } else {
+                        toast("Tenhle soubor nejde použít jako obrázek")
+                    }
+                }
                 REQ_EXPORT -> {
                     val notes = db.all()
                     contentResolver.openOutputStream(uri, "wt")?.use {

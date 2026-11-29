@@ -24,6 +24,7 @@ class MainActivity : Activity() {
     private enum class Filter(val label: String) { ALL("Vše"), PINNED("Připnuté"), TRASH("Koš") }
 
     private lateinit var db: NoteDb
+    private var themeVersion = 0
     private lateinit var prefs: Prefs
     private lateinit var list: LinearLayout
     private lateinit var count: TextView
@@ -35,6 +36,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         P.init(this)
+        themeVersion = P.version
         db = NoteDb.get(this)
         prefs = Prefs(this)
 
@@ -128,6 +130,10 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (themeVersion != P.version) {
+            recreate()
+            return
+        }
         if (prefs.autoPurge) db.purgeTrash(30)
         refresh()
     }
