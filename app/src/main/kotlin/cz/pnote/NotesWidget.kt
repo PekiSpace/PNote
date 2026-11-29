@@ -100,7 +100,7 @@ class NotesWidgetService : RemoteViewsService() {
         override fun getViewAt(position: Int): RemoteViews {
             val n = notes.getOrNull(position) ?: return RemoteViews(ctx.packageName, R.layout.widget_item)
             val rv = RemoteViews(ctx.packageName, R.layout.widget_item)
-            val light = light(ctx)
+            val light = NotesWidget.light(ctx)
             rv.setInt(R.id.item_root, "setBackgroundResource",
                 if (light) R.drawable.widget_item_light else R.drawable.widget_item_dark)
             rv.setTextColor(R.id.item_title, ctx.getColor(if (light) R.color.text_light else R.color.text_dark))
