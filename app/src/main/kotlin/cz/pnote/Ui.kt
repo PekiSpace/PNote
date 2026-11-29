@@ -27,17 +27,17 @@ import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** Vzhled rodiny P: tmavě fialový podklad, akcenty nebesky modrá + červená, písmo jen Regular. */
+/** Vzhled PNote: měděná hnědá RAL 8004, akcenty RAL 5026 (modrá) a RAL 3032 (rubínová), písmo jen Regular. */
 object P {
-    const val BG = 0xFF1A1330.toInt()
-    const val SURFACE = 0xFF251C43.toInt()
-    const val SURFACE_HI = 0xFF30265A.toInt()
-    const val LINE = 0xFF3B3068.toInt()
-    const val TEXT = 0xFFF1EDFF.toInt()
-    const val DIM = 0xFFA79DCC.toInt()
-    const val SKY = 0xFF87CEEB.toInt()
-    const val ON_SKY = 0xFF0F1E2B.toInt()
-    const val RED = 0xFFFF5A6A.toInt()
+    const val BG = 0xFF945847.toInt()          // RAL 8004 Měděná hnědá
+    const val SURFACE = 0xFF7F4A3B.toInt()     // tmavší měď – karty
+    const val SURFACE_HI = 0xFF6E3F32.toInt()
+    const val LINE = 0xFFA9705E.toInt()
+    const val TEXT = 0xFFFFF6F1.toInt()
+    const val DIM = 0xFFF1D5CA.toInt()
+    const val BLUE = 0xFF0B2751.toInt()        // RAL 5026 Perleťová noční modrá
+    const val RUBY = 0xFF7B1A24.toInt()        // RAL 3032 Perleťově rubínová
+    const val ON_ACCENT = 0xFFFFFFFF.toInt()
 
     // Velikosti písma (sp)
     const val SIZE_NAME = 24f      // názvy
@@ -83,16 +83,13 @@ fun Context.label(text: CharSequence, sizeSp: Float, color: Int = P.TEXT, head: 
 
 fun TextView.stylePill(active: Boolean, danger: Boolean = false) {
     val c = context
-    setTextColor(
-        when {
-            active -> P.ON_SKY
-            danger -> P.RED
-            else -> P.TEXT
-        }
-    )
+    setTextColor(if (active || danger) P.ON_ACCENT else P.TEXT)
     background = ripple(
-        if (active) rounded(P.SKY, c.dpf(999))
-        else rounded(P.SURFACE, c.dpf(999), P.LINE, c.dp(1))
+        when {
+            active -> rounded(P.BLUE, c.dpf(999))
+            danger -> rounded(P.RUBY, c.dpf(999))
+            else -> rounded(P.SURFACE, c.dpf(999), P.LINE, c.dp(1))
+        }
     )
 }
 
@@ -104,6 +101,21 @@ fun Context.pill(text: String, active: Boolean = false, danger: Boolean = false,
         stylePill(active, danger)
         setOnClickListener { onClick() }
     }
+
+/** Malý štítek s barevným pozadím. */
+fun Context.chip(text: String, color: Int) = label(text, P.SIZE_LABEL, P.ON_ACCENT).apply {
+    background = rounded(color, dpf(999))
+    setPadding(dp(8), dp(2), dp(8), dp(3))
+}
+
+/** Zaškrtávací políčko kontrolního seznamu. */
+fun Context.checkBox(checked: Boolean, onClick: () -> Unit) = label(if (checked) "✓" else "", P.SIZE_LABEL, P.ON_ACCENT).apply {
+    gravity = Gravity.CENTER
+    includeFontPadding = false
+    background = if (checked) rounded(P.BLUE, dpf(6)) else rounded(0, dpf(6), P.TEXT, dp(2))
+    contentDescription = if (checked) "Hotovo" else "Nehotovo"
+    setOnClickListener { onClick() }
+}
 
 /** Obsah pod systémovými lištami a klávesnicí (edge-to-edge na všech verzích). */
 fun Activity.edgeToEdge(root: View) {
@@ -163,14 +175,14 @@ fun Activity.sheet(title: String?, items: List<SheetItem>) {
         })
     }
     for (item in items) {
-        box.addView(label(item.label, P.SIZE_ROW, if (item.danger) P.RED else P.TEXT).apply {
+        box.addView(label(item.label, P.SIZE_ROW, P.TEXT).apply {
             setPadding(dp(12), dp(13), dp(12), dp(13))
-            background = ripple(rounded(Color.TRANSPARENT, dpf(12)))
+            background = ripple(rounded(if (item.danger) P.RUBY else Color.TRANSPARENT, dpf(12)))
             setOnClickListener {
                 d.dismiss()
                 item.action()
             }
-        }, lp(MATCH, WRAP))
+        }, lp(MATCH, WRAP).apply { if (item.danger) { topMargin = dp(4); bottomMargin = dp(4) } })
     }
     d.setContentView(box)
     d.show()
@@ -208,6 +220,12 @@ object Fmt {
         n == 1 -> "poznámka"
         n in 2..4 -> "poznámky"
         else -> "poznámek"
+    }
+
+    fun items(n: Int) = "$n " + when {
+        n == 1 -> "položka"
+        n in 2..4 -> "položky"
+        else -> "položek"
     }
 
     fun chars(n: Int) = "$n " + when {

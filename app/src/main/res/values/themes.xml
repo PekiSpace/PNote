@@ -4,7 +4,7 @@
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:colorPrimary">@color/bg</item>
         <item name="android:colorPrimaryDark">@color/bg</item>
-        <item name="android:colorAccent">@color/sky</item>
+        <item name="android:colorAccent">@color/blue</item>
         <item name="android:textColorHint">@color/dim</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>

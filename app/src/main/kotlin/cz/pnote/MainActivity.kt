@@ -78,8 +78,11 @@ class MainActivity : Activity() {
         }
         col.addView(search, lp(MATCH, WRAP).apply { topMargin = dp(14) })
 
-        // Filtry
-        pills = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        // Filtry + přepínač seznam / dlaždice
+        pills = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         val pillScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(pills)
@@ -100,14 +103,18 @@ class MainActivity : Activity() {
 
         root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
 
-        // Tlačítko nové poznámky
-        fab = label("+", P.SIZE_BIG, P.ON_SKY, head = true).apply {
+        // Nová poznámka (podržením nový kontrolní seznam)
+        fab = label("+", P.SIZE_BIG, P.ON_ACCENT, head = true).apply {
             gravity = Gravity.CENTER
             includeFontPadding = false
-            background = ripple(rounded(P.SKY, dpf(18)))
+            background = ripple(rounded(P.BLUE, dpf(18)))
             elevation = dpf(6)
             contentDescription = "Nová poznámka"
-            setOnClickListener { startActivity(Intent(this@MainActivity, EditorActivity::class.java)) }
+            setOnClickListener { newNote(false) }
+            setOnLongClickListener {
+                newNote(true)
+                true
+            }
         }
         root.addView(fab, FrameLayout.LayoutParams(dp(60), dp(60)).apply {
             gravity = Gravity.BOTTOM or Gravity.END
@@ -125,6 +132,10 @@ class MainActivity : Activity() {
         refresh()
     }
 
+    private fun newNote(checklist: Boolean) {
+        startActivity(Intent(this, EditorActivity::class.java).putExtra(EditorActivity.EXTRA_CHECKLIST, checklist))
+    }
+
     private fun renderPills() {
         pills.removeAllViews()
         for (f in Filter.values()) {
@@ -133,6 +144,16 @@ class MainActivity : Activity() {
                 refresh()
             }, lp(WRAP, WRAP).apply { rightMargin = dp(8) })
         }
+        pills.addView(View(this).apply { setBackgroundColor(P.LINE) },
+            lp(dp(1), dp(20)).apply { leftMargin = dp(4); rightMargin = dp(12) })
+        pills.addView(pill("Seznam", active = !prefs.tiles) {
+            prefs.tiles = false
+            refresh()
+        }, lp(WRAP, WRAP).apply { rightMargin = dp(8) })
+        pills.addView(pill("Dlaždice", active = prefs.tiles) {
+            prefs.tiles = true
+            refresh()
+        })
     }
 
     private fun refresh() {
@@ -173,7 +194,7 @@ class MainActivity : Activity() {
                 q.isNotEmpty() -> "Nic nenalezeno"
                 filter == Filter.TRASH -> "Koš je prázdný"
                 filter == Filter.PINNED -> "Žádné připnuté poznámky"
-                else -> "Zatím žádné poznámky.\nNovou přidáš tlačítkem +"
+                else -> "Zatím žádné poznámky.\nNovou přidáš tlačítkem +,\npodržením + kontrolní seznam."
             }
             list.addView(label(msg, P.SIZE_ROW, P.DIM).apply {
                 gravity = Gravity.CENTER
@@ -182,7 +203,27 @@ class MainActivity : Activity() {
             return
         }
 
-        for (n in notes) list.addView(card(n), lp(MATCH, WRAP).apply { bottomMargin = dp(10) })
+        if (prefs.tiles) renderTiles(notes) else {
+            for (n in notes) list.addView(card(n, tile = false), lp(MATCH, WRAP).apply { bottomMargin = dp(10) })
+        }
+    }
+
+    /** Dva sloupce, každá dlaždice jde do kratšího z nich. */
+    private fun renderTiles(notes: List<Note>) {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val right = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        row.addView(left, lp(0, WRAP, 1f).apply { rightMargin = dp(5) })
+        row.addView(right, lp(0, WRAP, 1f).apply { leftMargin = dp(5) })
+        var hl = 0
+        var hr = 0
+        for (n in notes) {
+            val h = 3 + minOf(n.preview().length / 28 + n.preview().count { it == '\n' }, 8)
+            val target = if (hl <= hr) left else right
+            if (target === left) hl += h else hr += h
+            target.addView(card(n, tile = true), lp(MATCH, WRAP).apply { bottomMargin = dp(10) })
+        }
+        list.addView(row, lp(MATCH, WRAP))
     }
 
     private fun sorted(notes: List<Note>): List<Note> {
@@ -190,49 +231,50 @@ class MainActivity : Activity() {
             "created" -> notes.sortedByDescending { it.created }
             "title" -> {
                 val col = Collator.getInstance(Locale.forLanguageTag("cs-CZ"))
-                notes.sortedWith { a, b -> col.compare(displayTitle(a), displayTitle(b)) }
+                notes.sortedWith { a, b -> col.compare(a.displayTitle(), b.displayTitle()) }
             }
             else -> notes.sortedByDescending { it.updated }
         }
         return if (filter == Filter.TRASH) byField else byField.sortedByDescending { it.pinned }
     }
 
-    private fun displayTitle(n: Note): String =
-        n.title.trim().ifEmpty { n.body.trim().lineSequence().firstOrNull()?.trim().orEmpty() }
-
-    private fun card(n: Note): View {
+    private fun card(n: Note, tile: Boolean): View {
+        val pinned = n.pinned && !n.inTrash
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setPadding(dp(if (tile) 14 else 16), dp(14), dp(if (tile) 14 else 16), dp(14))
             background = ripple(
-                rounded(P.SURFACE, dpf(16), if (n.pinned && !n.inTrash) P.SKY else P.LINE, dp(1))
+                if (pinned) rounded(P.SURFACE, dpf(16), P.BLUE, dp(2))
+                else rounded(P.SURFACE, dpf(16), P.LINE, dp(1))
             )
         }
 
-        val hasTitle = n.title.isNotBlank()
-        val title = if (hasTitle) n.title.trim() else displayTitle(n)
-        val preview = if (hasTitle) n.body.trim()
-        else n.body.trim().lineSequence().drop(1).joinToString("\n").trim()
+        val title = n.displayTitle()
+        val preview = n.preview()
 
-        val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        if (pinned || n.checklist) {
+            val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            if (pinned) chips.addView(chip("Připnuto", P.BLUE), lp(WRAP, WRAP).apply { rightMargin = dp(6) })
+            if (n.checklist) {
+                val (all, done) = Checklist.counts(n.body)
+                chips.addView(chip("Seznam $done/$all", P.SURFACE_HI))
+            }
+            box.addView(chips, lp(MATCH, WRAP).apply { bottomMargin = dp(8) })
         }
-        top.addView(label(title.ifEmpty { "Bez názvu" }, P.SIZE_ROW, P.TEXT, head = true).apply {
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.END
-        }, lp(0, WRAP, 1f))
-        if (n.pinned && !n.inTrash) {
-            top.addView(label("Připnuto", P.SIZE_LABEL, P.SKY), lp(WRAP, WRAP).apply { leftMargin = dp(8) })
+
+        if (title.isNotEmpty() || preview.isEmpty()) {
+            box.addView(label(title.ifEmpty { "Bez názvu" }, P.SIZE_ROW, P.TEXT, head = true).apply {
+                maxLines = if (tile) 3 else 2
+                ellipsize = TextUtils.TruncateAt.END
+            }, lp(MATCH, WRAP))
         }
-        box.addView(top, lp(MATCH, WRAP))
 
         if (preview.isNotEmpty()) {
-            box.addView(label(preview.take(400), P.SIZE_LABEL, P.DIM).apply {
-                maxLines = 4
+            box.addView(label(preview.take(600), P.SIZE_LABEL, P.DIM).apply {
+                maxLines = if (tile) 10 else 4
                 ellipsize = TextUtils.TruncateAt.END
                 setLineSpacing(dpf(2), 1f)
-            }, lp(MATCH, WRAP).apply { topMargin = dp(6) })
+            }, lp(MATCH, WRAP).apply { if (title.isNotEmpty()) topMargin = dp(6) })
         }
 
         val dateText = if (n.inTrash) "V koši od " + Fmt.date(n.trashed) else Fmt.date(n.updated)
@@ -253,7 +295,7 @@ class MainActivity : Activity() {
     }
 
     private fun noteMenu(n: Note) {
-        sheet(displayTitle(n).ifEmpty { "Bez názvu" }, listOf(
+        sheet(n.displayTitle().ifEmpty { "Bez názvu" }, listOf(
             SheetItem("Otevřít") { open(n) },
             SheetItem(if (n.pinned) "Odepnout" else "Připnout") {
                 n.pinned = !n.pinned
@@ -271,7 +313,7 @@ class MainActivity : Activity() {
     }
 
     private fun trashMenu(n: Note) {
-        sheet(displayTitle(n).ifEmpty { "Bez názvu" }, listOf(
+        sheet(n.displayTitle().ifEmpty { "Bez názvu" }, listOf(
             SheetItem("Obnovit") {
                 n.trashed = 0
                 db.save(n)
@@ -295,10 +337,9 @@ class MainActivity : Activity() {
     }
 
     private fun share(n: Note) {
-        val text = listOf(n.title.trim(), n.body.trim()).filter { it.isNotEmpty() }.joinToString("\n\n")
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, text)
+            putExtra(Intent.EXTRA_TEXT, n.shareText())
             if (n.title.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, n.title.trim())
         }
         startActivity(Intent.createChooser(send, "Sdílet poznámku"))

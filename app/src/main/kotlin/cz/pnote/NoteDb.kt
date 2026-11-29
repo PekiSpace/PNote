@@ -18,15 +18,33 @@ data class Note(
     var created: Long = System.currentTimeMillis(),
     var updated: Long = System.currentTimeMillis(),
     /** 0 = není v koši, jinak čas přesunu do koše */
-    var trashed: Long = 0
+    var trashed: Long = 0,
+    /** kontrolní seznam místo textu */
+    var checklist: Boolean = false
 ) {
     val inTrash get() = trashed > 0
     val isBlank get() = title.isBlank() && body.isBlank()
+
+    fun displayTitle(): String = title.trim().ifEmpty {
+        if (checklist) "" else body.trim().lineSequence().firstOrNull()?.trim().orEmpty()
+    }
+
+    fun preview(): String = when {
+        checklist -> Checklist.preview(body)
+        title.isNotBlank() -> body.trim()
+        else -> body.trim().lineSequence().drop(1).joinToString("\n").trim()
+    }
+
+    fun shareText(): String =
+        listOf(title.trim(), if (checklist) Checklist.share(body) else body.trim())
+            .filter { it.isNotEmpty() }.joinToString("\n\n")
 }
 
 /** Poznámky leží jen v telefonu, v soukromé databázi aplikace. */
 class NoteDb private constructor(ctx: Context) :
-    SQLiteOpenHelper(ctx.applicationContext, "pnote.db", null, 1) {
+    SQLiteOpenHelper(ctx.applicationContext, "pnote.db", null, 2) {
+
+    private val app: Context = ctx.applicationContext
 
     companion object {
         @Volatile private var inst: NoteDb? = null
@@ -46,12 +64,18 @@ class NoteDb private constructor(ctx: Context) :
                 pinned INTEGER NOT NULL DEFAULT 0,
                 created INTEGER NOT NULL,
                 updated INTEGER NOT NULL,
-                trashed INTEGER NOT NULL DEFAULT 0
+                trashed INTEGER NOT NULL DEFAULT 0,
+                checklist INTEGER NOT NULL DEFAULT 0
             )"""
         )
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) db.execSQL("ALTER TABLE $T ADD COLUMN checklist INTEGER NOT NULL DEFAULT 0")
+    }
+
+    /** Po každé změně obnovit widget na ploše. */
+    private fun changed() = NotesWidget.refresh(app)
 
     private fun Cursor.toNote() = Note(
         id = getLong(getColumnIndexOrThrow("id")),
@@ -61,7 +85,8 @@ class NoteDb private constructor(ctx: Context) :
         pinned = getInt(getColumnIndexOrThrow("pinned")) != 0,
         created = getLong(getColumnIndexOrThrow("created")),
         updated = getLong(getColumnIndexOrThrow("updated")),
-        trashed = getLong(getColumnIndexOrThrow("trashed"))
+        trashed = getLong(getColumnIndexOrThrow("trashed")),
+        checklist = getInt(getColumnIndexOrThrow("checklist")) != 0
     )
 
     private fun query(where: String?, args: Array<String>?): List<Note> {
@@ -87,27 +112,32 @@ class NoteDb private constructor(ctx: Context) :
             put("created", n.created)
             put("updated", n.updated)
             put("trashed", n.trashed)
+            put("checklist", if (n.checklist) 1 else 0)
         }
         if (n.id == 0L) {
             n.id = writableDatabase.insertOrThrow(T, null, v)
         } else {
             writableDatabase.update(T, v, "id = ?", arrayOf(n.id.toString()))
         }
+        changed()
         return n.id
     }
 
     fun delete(id: Long) {
         writableDatabase.delete(T, "id = ?", arrayOf(id.toString()))
+        changed()
     }
 
     fun emptyTrash() {
         writableDatabase.delete(T, "trashed > 0", null)
+        changed()
     }
 
     /** Smaže poznámky, které jsou v koši déle než [days] dní. */
     fun purgeTrash(days: Int) {
         val limit = System.currentTimeMillis() - days * 24L * 60 * 60 * 1000
-        writableDatabase.delete(T, "trashed > 0 AND trashed < ?", arrayOf(limit.toString()))
+        val n = writableDatabase.delete(T, "trashed > 0 AND trashed < ?", arrayOf(limit.toString()))
+        if (n > 0) changed()
     }
 }
 
@@ -122,6 +152,11 @@ class Prefs(ctx: Context) {
     var autoPurge: Boolean
         get() = sp.getBoolean("autoPurge", true)
         set(v) = sp.edit().putBoolean("autoPurge", v).apply()
+
+    /** zobrazení v dlaždicích místo seznamu */
+    var tiles: Boolean
+        get() = sp.getBoolean("tiles", false)
+        set(v) = sp.edit().putBoolean("tiles", v).apply()
 }
 
 /** Záloha do souboru JSON – pro přenos do nového telefonu. Nic se nikam neposílá. */
@@ -137,6 +172,7 @@ object Backup {
                 put("created", n.created)
                 put("updated", n.updated)
                 put("trashed", n.trashed)
+                put("checklist", n.checklist)
             })
         }
         return JSONObject().apply {
@@ -164,7 +200,8 @@ object Backup {
                 pinned = o.optBoolean("pinned"),
                 created = o.optLong("created", now),
                 updated = o.optLong("updated", now),
-                trashed = o.optLong("trashed", 0)
+                trashed = o.optLong("trashed", 0),
+                checklist = o.optBoolean("checklist", false)
             )
             val existing = db.byUid(incoming.uid)
             if (existing == null) {

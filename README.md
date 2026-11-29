@@ -2,7 +2,10 @@
 
 Poznámky z rodiny P-aplikací. Offline – bez internetu, bez sběru dat.
 
-- seznam poznámek, hledání, připnuté nahoře
+- seznam nebo dlaždice, hledání, připnuté nahoře
+- kontrolní seznamy (podržením +)
+- widget na plochu a dlaždice „Nová poznámka“ v rychlém nastavení
+- barvy: RAL 8004 (pozadí), RAL 5026 (modrá), RAL 3032 (rubínová)
 - editor s automatickým ukládáním
 - koš s obnovením (volitelně mazání po 30 dnech)
 - sdílení textu do PNote z jiných aplikací a z PNote ven

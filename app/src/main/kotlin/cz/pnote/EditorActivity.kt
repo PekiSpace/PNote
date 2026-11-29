@@ -2,15 +2,19 @@ package cz.pnote
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Paint
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
@@ -18,16 +22,23 @@ class EditorActivity : Activity() {
 
     companion object {
         const val EXTRA_ID = "id"
+        const val EXTRA_CHECKLIST = "checklist"
     }
 
     private lateinit var db: NoteDb
     private lateinit var note: Note
     private lateinit var titleEdit: EditText
     private lateinit var bodyEdit: EditText
+    private lateinit var listScroll: ScrollView
+    private lateinit var listBox: LinearLayout
     private lateinit var info: TextView
     private lateinit var pinPill: TextView
+    private lateinit var modePill: TextView
+
+    private var items: MutableList<CheckItem> = mutableListOf()
     private var savedTitle = ""
     private var savedBody = ""
+    private var savedChecklist = false
     private var closed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,11 +54,15 @@ class EditorActivity : Activity() {
         if (shared) {
             note.title = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().trim()
             note.body = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+        } else if (note.id == 0L && intent.getBooleanExtra(EXTRA_CHECKLIST, false)) {
+            note.checklist = true
         }
         if (note.id != 0L) {
             savedTitle = note.title
             savedBody = note.body
+            savedChecklist = note.checklist
         }
+        items = Checklist.parse(note.body)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -61,11 +76,12 @@ class EditorActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         bar.addView(pill("‹ Zpět") { finish() })
-        bar.addView(android.view.View(this), lp(0, 1, 1f))
+        bar.addView(View(this), lp(0, 1, 1f))
+        modePill = pill("") { toggleMode() }
+        bar.addView(modePill, lp(WRAP, WRAP).apply { leftMargin = dp(8) })
         pinPill = pill(if (note.pinned) "Připnuto" else "Připnout", active = note.pinned) { togglePin() }
         bar.addView(pinPill, lp(WRAP, WRAP).apply { leftMargin = dp(8) })
-        bar.addView(pill("Sdílet") { share() }, lp(WRAP, WRAP).apply { leftMargin = dp(8) })
-        bar.addView(pill("Smazat", danger = true) { trash() }, lp(WRAP, WRAP).apply { leftMargin = dp(8) })
+        bar.addView(pill("⋯") { moreMenu() }, lp(WRAP, WRAP).apply { leftMargin = dp(8) })
         root.addView(bar, lp(MATCH, WRAP))
 
         titleEdit = EditText(this).apply {
@@ -83,9 +99,10 @@ class EditorActivity : Activity() {
         }
         root.addView(titleEdit, lp(MATCH, WRAP))
 
+        // Textová poznámka
         bodyEdit = EditText(this).apply {
             hint = "Piš…"
-            setText(note.body)
+            setText(if (note.checklist) "" else note.body)
             setHintTextColor(P.DIM)
             setTextColor(P.TEXT)
             textSize = P.SIZE_ROW
@@ -103,37 +120,204 @@ class EditorActivity : Activity() {
         }
         root.addView(bodyEdit, lp(MATCH, 0, 1f))
 
+        // Kontrolní seznam
+        listBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(6), 0, dp(24))
+        }
+        listScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(listBox)
+        }
+        root.addView(listScroll, lp(MATCH, 0, 1f))
+
         info = label("", P.SIZE_LABEL, P.DIM)
         root.addView(info, lp(MATCH, WRAP).apply { topMargin = dp(6) })
 
-        val watcher = object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun afterTextChanged(s: Editable?) = updateInfo()
-        }
+        val watcher = simpleWatcher { updateInfo() }
         titleEdit.addTextChangedListener(watcher)
         bodyEdit.addTextChangedListener(watcher)
-        updateInfo()
 
         setContentView(root)
         edgeToEdge(root)
+        applyMode(focusFirst = false)
 
         if (note.id == 0L && savedInstanceState == null) {
-            val target = if (shared) bodyEdit else titleEdit
-            target.requestFocus()
+            when {
+                shared -> bodyEdit.requestFocus()
+                note.checklist -> titleEdit.requestFocus()
+                else -> titleEdit.requestFocus()
+            }
             if (!shared) window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
         }
     }
 
+    private fun simpleWatcher(after: () -> Unit) = object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun afterTextChanged(s: Editable?) = after()
+    }
+
+    // ---------- režim text / seznam ----------
+
+    private fun applyMode(focusFirst: Boolean) {
+        modePill.text = if (note.checklist) "Text" else "Seznam"
+        bodyEdit.visibility = if (note.checklist) View.GONE else View.VISIBLE
+        listScroll.visibility = if (note.checklist) View.VISIBLE else View.GONE
+        if (note.checklist) {
+            if (items.none { !it.checked }) items.add(0, CheckItem("", false))
+            renderList(if (focusFirst) items.first { !it.checked } else null)
+        }
+        updateInfo()
+    }
+
+    private fun toggleMode() {
+        if (note.checklist) {
+            bodyEdit.setText(Checklist.toText(items))
+            note.checklist = false
+        } else {
+            items = Checklist.fromText(bodyEdit.text.toString())
+            note.checklist = true
+        }
+        applyMode(focusFirst = true)
+    }
+
+    private fun renderList(focus: CheckItem?) {
+        listBox.removeAllViews()
+        val open = items.filter { !it.checked }
+        val done = items.filter { it.checked }
+        var focusView: EditText? = null
+
+        for (item in open) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(checkBox(false) {
+                item.checked = true
+                renderList(null)
+            }, lp(dp(22), dp(22)).apply { rightMargin = dp(12) })
+
+            val edit = EditText(this).apply {
+                setText(item.text)
+                hint = "Položka"
+                setHintTextColor(P.DIM)
+                setTextColor(P.TEXT)
+                textSize = P.SIZE_ROW
+                typeface = P.body
+                background = null
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                setHorizontallyScrolling(false)
+                maxLines = 6
+                imeOptions = EditorInfo.IME_ACTION_NEXT or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                setPadding(0, dp(10), 0, dp(10))
+                addTextChangedListener(simpleWatcher {
+                    item.text = text.toString()
+                    updateInfo()
+                })
+                setOnEditorActionListener { _, actionId, event ->
+                    val enter = event != null && event.keyCode == KeyEvent.KEYCODE_ENTER &&
+                        event.action == KeyEvent.ACTION_DOWN
+                    if (actionId == EditorInfo.IME_ACTION_NEXT || actionId == EditorInfo.IME_ACTION_DONE || enter) {
+                        addAfter(item)
+                        true
+                    } else false
+                }
+                setOnKeyListener { _, keyCode, event ->
+                    if (keyCode == KeyEvent.KEYCODE_DEL && event.action == KeyEvent.ACTION_DOWN &&
+                        text.isEmpty() && open.size > 1
+                    ) {
+                        removeItem(item, focusPrevious = true)
+                        true
+                    } else false
+                }
+            }
+            row.addView(edit, lp(0, WRAP, 1f))
+            row.addView(label("×", P.SIZE_NAME, P.DIM).apply {
+                setPadding(dp(10), 0, dp(4), 0)
+                contentDescription = "Odebrat položku"
+                setOnClickListener { removeItem(item, focusPrevious = false) }
+            })
+            listBox.addView(row, lp(MATCH, WRAP))
+            if (item === focus) focusView = edit
+        }
+
+        listBox.addView(label("+ Přidat položku", P.SIZE_ROW, P.DIM).apply {
+            setPadding(dp(34), dp(12), 0, dp(12))
+            setOnClickListener {
+                val n = CheckItem("", false)
+                val lastOpen = items.indexOfLast { !it.checked }
+                items.add(lastOpen + 1, n)
+                renderList(n)
+            }
+        }, lp(MATCH, WRAP))
+
+        if (done.isNotEmpty()) {
+            listBox.addView(label("Hotovo · ${done.size}", P.SIZE_LABEL, P.DIM),
+                lp(MATCH, WRAP).apply { topMargin = dp(14); bottomMargin = dp(4) })
+            for (item in done) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                row.addView(checkBox(true) {
+                    item.checked = false
+                    renderList(null)
+                }, lp(dp(22), dp(22)).apply { rightMargin = dp(12) })
+                row.addView(label(item.text, P.SIZE_ROW, P.DIM).apply {
+                    paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+                    setPadding(0, dp(10), 0, dp(10))
+                    setOnClickListener {
+                        item.checked = false
+                        renderList(null)
+                    }
+                }, lp(0, WRAP, 1f))
+                row.addView(label("×", P.SIZE_NAME, P.DIM).apply {
+                    setPadding(dp(10), 0, dp(4), 0)
+                    contentDescription = "Odebrat položku"
+                    setOnClickListener { removeItem(item, focusPrevious = false) }
+                })
+                listBox.addView(row, lp(MATCH, WRAP))
+            }
+        }
+
+        focusView?.let { v ->
+            v.requestFocus()
+            v.setSelection(v.text.length)
+        }
+        updateInfo()
+    }
+
+    private fun addAfter(item: CheckItem) {
+        val n = CheckItem("", false)
+        items.add(items.indexOf(item) + 1, n)
+        renderList(n)
+    }
+
+    private fun removeItem(item: CheckItem, focusPrevious: Boolean) {
+        val open = items.filter { !it.checked }
+        val prev = open.getOrNull(open.indexOf(item) - 1)
+        items.remove(item)
+        if (items.none { !it.checked }) items.add(0, CheckItem("", false))
+        renderList(if (focusPrevious) prev else null)
+    }
+
+    // ---------- ukládání ----------
+
     private fun updateInfo() {
-        val chars = titleEdit.text.length + bodyEdit.text.length
+        if (!::info.isInitialized) return
         val stamp = if (note.id == 0L) "Nová poznámka" else "Upraveno " + Fmt.date(note.updated)
-        info.text = stamp + " · " + Fmt.chars(chars)
+        info.text = if (note.checklist) {
+            val filled = items.filter { it.text.isNotBlank() }
+            stamp + " · " + Fmt.items(filled.size) + " · hotovo " + filled.count { it.checked }
+        } else {
+            stamp + " · " + Fmt.chars(titleEdit.text.length + bodyEdit.text.length)
+        }
     }
 
     private fun readFields() {
         note.title = titleEdit.text.toString().trim()
-        note.body = bodyEdit.text.toString().trimEnd()
+        note.body = if (note.checklist) Checklist.serialize(items) else bodyEdit.text.toString().trimEnd()
     }
 
     /** Ukládá se samo – při odchodu z obrazovky. */
@@ -147,12 +331,14 @@ class EditorActivity : Activity() {
             }
             return
         }
-        val changed = note.id == 0L || note.title != savedTitle || note.body != savedBody
+        val changed = note.id == 0L || note.title != savedTitle || note.body != savedBody ||
+            note.checklist != savedChecklist
         if (!changed) return
         note.updated = System.currentTimeMillis()
         db.save(note)
         savedTitle = note.title
         savedBody = note.body
+        savedChecklist = note.checklist
     }
 
     private fun togglePin() {
@@ -163,9 +349,16 @@ class EditorActivity : Activity() {
         if (!note.isBlank) db.save(note)
     }
 
+    private fun moreMenu() {
+        sheet(null, listOf(
+            SheetItem("Sdílet") { share() },
+            SheetItem("Přesunout do koše", danger = true) { trash() }
+        ))
+    }
+
     private fun share() {
         readFields()
-        val text = listOf(note.title, note.body.trim()).filter { it.isNotEmpty() }.joinToString("\n\n")
+        val text = note.shareText()
         if (text.isEmpty()) return
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"

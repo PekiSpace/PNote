@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#1A1330</color>
-    <color name="dim">#A79DCC</color>
-    <color name="sky">#87CEEB</color>
+    <!-- RAL 8004 Měděná hnědá -->
+    <color name="bg">#945847</color>
+    <color name="surface">#7F4A3B</color>
+    <color name="text">#FFF6F1</color>
+    <color name="dim">#F1D5CA</color>
+    <!-- RAL 5026 Perleťová noční modrá -->
+    <color name="blue">#0B2751</color>
+    <!-- RAL 3032 Perleťově rubínová -->
+    <color name="ruby">#7B1A24</color>
     <color name="icon_bg">#FFFFFF</color>
 </resources>
