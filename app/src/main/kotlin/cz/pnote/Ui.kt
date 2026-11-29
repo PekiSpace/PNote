@@ -34,14 +34,15 @@ import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** Vzhled PNote: měděná hnědá RAL 8004, akcenty RAL 5026 (modrá) a RAL 3032 (rubínová), písmo jen Regular. */
+/** Vzhled PNote: tmavý nebo světlý motiv, akcenty RAL 5026 (modrá) a RAL 3032 (rubínová), písmo jen Regular. */
 object P {
-    const val BG = 0xFF945847.toInt()          // RAL 8004 Měděná hnědá
     const val BLUE = 0xFF0B2751.toInt()        // RAL 5026 Perleťová noční modrá
     const val RUBY = 0xFF7B1A24.toInt()        // RAL 3032 Perleťově rubínová
     const val ON_ACCENT = 0xFFFFFFFF.toInt()
 
-    // Barvy podle volby písma (Nastavení › Vzhled)
+    // Barvy podle motivu (Nastavení › Vzhled)
+    var BG = 0
+        private set
     var SURFACE = 0
         private set
     var SURFACE_HI = 0
@@ -52,10 +53,10 @@ object P {
         private set
     var DIM = 0
         private set
-    var darkText = false
+    var light = false
         private set
 
-    /** vlastní obrázek pozadí, null = měděná hnědá */
+    /** vlastní obrázek pozadí, null = barva motivu */
     var background: Bitmap? = null
         private set
 
@@ -82,19 +83,21 @@ object P {
 
     fun reload(ctx: Context) {
         val prefs = Prefs(ctx)
-        darkText = prefs.darkText
-        if (darkText) {
-            SURFACE = 0xFFF6E8E1.toInt()     // světlá měď – karty
-            SURFACE_HI = 0xFFE5CDC1.toInt()
-            LINE = 0xFFC79A88.toInt()
-            TEXT = 0xFF24130D.toInt()
-            DIM = 0xFF4E3126.toInt()
+        light = prefs.lightTheme
+        if (light) {
+            BG = 0xFFF3F3F6.toInt()
+            SURFACE = 0xFFFFFFFF.toInt()
+            SURFACE_HI = 0xFFE6E6EC.toInt()
+            LINE = 0xFFD3D3DB.toInt()
+            TEXT = 0xFF15151A.toInt()
+            DIM = 0xFF5C5C68.toInt()
         } else {
-            SURFACE = 0xFF7F4A3B.toInt()     // tmavší měď – karty
-            SURFACE_HI = 0xFF6E3F32.toInt()
-            LINE = 0xFFA9705E.toInt()
-            TEXT = 0xFFFFF6F1.toInt()
-            DIM = 0xFFF1D5CA.toInt()
+            BG = 0xFF111114.toInt()
+            SURFACE = 0xFF1D1D22.toInt()
+            SURFACE_HI = 0xFF2A2A31.toInt()
+            LINE = 0xFF34343C.toInt()
+            TEXT = 0xFFF2F2F5.toInt()
+            DIM = 0xFFA6A6B2.toInt()
         }
         background = if (prefs.customBg) Backgrounds.load(ctx) else null
         version++
@@ -127,7 +130,7 @@ class CropDrawable(private val bmp: Bitmap, private val overlay: Int) : Drawable
 }
 
 fun appBackground(): Drawable =
-    P.background?.let { CropDrawable(it, if (P.darkText) 0x55FFFFFF else 0x55000000) } ?: ColorDrawable(P.BG)
+    P.background?.let { CropDrawable(it, if (P.light) 0x66FFFFFF else 0x66000000) } ?: ColorDrawable(P.BG)
 
 const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
 const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -159,7 +162,7 @@ fun TextView.stylePill(active: Boolean, danger: Boolean = false) {
     setTextColor(if (active || danger) P.ON_ACCENT else P.TEXT)
     background = ripple(
         when {
-            active -> rounded(P.BLUE, c.dpf(999))
+            active -> if (P.light) rounded(P.BLUE, c.dpf(999)) else rounded(P.BLUE, c.dpf(999), 0xFF3A5A8C.toInt(), c.dp(1))
             danger -> rounded(P.RUBY, c.dpf(999))
             else -> rounded(P.SURFACE, c.dpf(999), P.LINE, c.dp(1))
         }
@@ -176,7 +179,7 @@ fun Context.pill(text: String, active: Boolean = false, danger: Boolean = false,
     }
 
 /** Malý štítek s barevným pozadím. */
-fun Context.chip(text: String, color: Int) = label(text, P.SIZE_LABEL, P.ON_ACCENT).apply {
+fun Context.chip(text: String, color: Int, fg: Int = P.ON_ACCENT) = label(text, P.SIZE_LABEL, fg).apply {
     background = rounded(color, dpf(999))
     setPadding(dp(8), dp(2), dp(8), dp(3))
 }
@@ -193,11 +196,12 @@ fun Context.checkBox(checked: Boolean, onClick: () -> Unit) = label(if (checked)
 /** Obsah pod systémovými lištami a klávesnicí (edge-to-edge na všech verzích). */
 fun Activity.edgeToEdge(root: View) {
     root.background = appBackground()
+    window.setBackgroundDrawable(ColorDrawable(P.BG))
     if (Build.VERSION.SDK_INT >= 30) {
         window.setDecorFitsSystemWindows(false)
         val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
             WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-        window.insetsController?.setSystemBarsAppearance(if (P.darkText) light else 0, light)
+        window.insetsController?.setSystemBarsAppearance(if (P.light) light else 0, light)
     } else {
         legacyFullscreenFlags()
     }
@@ -218,7 +222,7 @@ private fun Activity.legacyFullscreenFlags() {
     var flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
         View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
         View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-    if (P.darkText) flags = flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+    if (P.light) flags = flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
     window.decorView.systemUiVisibility = flags
 }
 

@@ -263,7 +263,7 @@ class MainActivity : Activity() {
             if (pinned) chips.addView(chip("Připnuto", P.BLUE), lp(WRAP, WRAP).apply { rightMargin = dp(6) })
             if (n.checklist) {
                 val (all, done) = Checklist.counts(n.body)
-                chips.addView(chip("Seznam $done/$all", P.SURFACE_HI))
+                chips.addView(chip("Seznam $done/$all", P.SURFACE_HI, P.TEXT))
             }
             box.addView(chips, lp(MATCH, WRAP).apply { bottomMargin = dp(8) })
         }

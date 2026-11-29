@@ -2,7 +2,8 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg"
+    android:id="@+id/widget_root"
+    android:background="@drawable/widget_bg_dark"
     android:orientation="vertical"
     android:padding="12dp">
 
@@ -19,7 +20,7 @@
             android:layout_weight="1"
             android:fontFamily="sans-serif"
             android:text="PNote"
-            android:textColor="@color/text"
+            android:textColor="@color/text_dark"
             android:textSize="14sp" />
 
         <TextView

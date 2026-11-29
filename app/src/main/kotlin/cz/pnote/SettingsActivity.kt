@@ -59,10 +59,22 @@ class SettingsActivity : Activity() {
         content.removeAllViews()
 
         // Vzhled
-        content.addView(section("Vzhled", "Pozadí může být vlastní obrázek z telefonu. Zůstává jen v aplikaci.") { box ->
-            box.addView(label("Pozadí", P.SIZE_LABEL, P.DIM), lp(MATCH, WRAP).apply { bottomMargin = dp(6) })
+        content.addView(section("Vzhled", "Místo barvy motivu může být podkladem vlastní obrázek z telefonu. Zůstává jen v aplikaci.") { box ->
+            box.addView(label("Motiv", P.SIZE_LABEL, P.DIM), lp(MATCH, WRAP).apply { bottomMargin = dp(6) })
+            val theme = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            theme.addView(pill("Tmavý", active = !prefs.lightTheme) {
+                prefs.lightTheme = false
+                themeChanged()
+            }, lp(WRAP, WRAP).apply { rightMargin = dp(8) })
+            theme.addView(pill("Světlý", active = prefs.lightTheme) {
+                prefs.lightTheme = true
+                themeChanged()
+            })
+            box.addView(theme)
+
+            box.addView(label("Podklad", P.SIZE_LABEL, P.DIM), lp(MATCH, WRAP).apply { topMargin = dp(14); bottomMargin = dp(6) })
             val bg = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            bg.addView(pill("Měděná hnědá", active = !prefs.customBg) {
+            bg.addView(pill("Barva motivu", active = !prefs.customBg) {
                 Backgrounds.clear(this)
                 prefs.customBg = false
                 themeChanged()
@@ -71,18 +83,6 @@ class SettingsActivity : Activity() {
                 pickBackground()
             })
             box.addView(bg)
-
-            box.addView(label("Písmo", P.SIZE_LABEL, P.DIM), lp(MATCH, WRAP).apply { topMargin = dp(14); bottomMargin = dp(6) })
-            val font = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            font.addView(pill("Světlé", active = !prefs.darkText) {
-                prefs.darkText = false
-                themeChanged()
-            }, lp(WRAP, WRAP).apply { rightMargin = dp(8) })
-            font.addView(pill("Tmavé", active = prefs.darkText) {
-                prefs.darkText = true
-                themeChanged()
-            })
-            box.addView(font)
         })
 
         // Řazení
@@ -163,6 +163,7 @@ class SettingsActivity : Activity() {
 
     private fun themeChanged() {
         P.reload(this)
+        NotesWidget.updateAll(this)
         recreate()
     }
 

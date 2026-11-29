@@ -17,6 +17,15 @@ class NotesWidget : AppWidgetProvider() {
 
     companion object {
         /** Zavolá NoteDb po každé změně. */
+        /** Překreslí widget celý – po změně motivu. */
+        fun updateAll(ctx: Context) {
+            val mgr = AppWidgetManager.getInstance(ctx) ?: return
+            val ids = mgr.getAppWidgetIds(ComponentName(ctx, NotesWidget::class.java))
+            if (ids.isNotEmpty()) NotesWidget().onUpdate(ctx, mgr, ids)
+        }
+
+        fun light(ctx: Context) = Prefs(ctx).lightTheme
+
         @Suppress("DEPRECATION")
         fun refresh(ctx: Context) {
             val mgr = AppWidgetManager.getInstance(ctx) ?: return
@@ -29,6 +38,11 @@ class NotesWidget : AppWidgetProvider() {
     override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) {
         for (id in ids) {
             val rv = RemoteViews(ctx.packageName, R.layout.widget)
+            val light = light(ctx)
+            rv.setInt(R.id.widget_root, "setBackgroundResource",
+                if (light) R.drawable.widget_bg_light else R.drawable.widget_bg_dark)
+            rv.setTextColor(R.id.widget_title, ctx.getColor(if (light) R.color.text_light else R.color.text_dark))
+            rv.setTextColor(R.id.widget_empty, ctx.getColor(if (light) R.color.dim_light else R.color.dim_dark))
 
             val svc = Intent(ctx, NotesWidgetService::class.java).apply {
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
@@ -86,6 +100,11 @@ class NotesWidgetService : RemoteViewsService() {
         override fun getViewAt(position: Int): RemoteViews {
             val n = notes.getOrNull(position) ?: return RemoteViews(ctx.packageName, R.layout.widget_item)
             val rv = RemoteViews(ctx.packageName, R.layout.widget_item)
+            val light = light(ctx)
+            rv.setInt(R.id.item_root, "setBackgroundResource",
+                if (light) R.drawable.widget_item_light else R.drawable.widget_item_dark)
+            rv.setTextColor(R.id.item_title, ctx.getColor(if (light) R.color.text_light else R.color.text_dark))
+            rv.setTextColor(R.id.item_preview, ctx.getColor(if (light) R.color.dim_light else R.color.dim_dark))
             val title = n.displayTitle().ifEmpty { if (n.checklist) "Kontrolní seznam" else "Bez názvu" }
             rv.setTextViewText(R.id.item_title, (if (n.pinned) "● " else "") + title)
             val preview = n.preview().take(300)
