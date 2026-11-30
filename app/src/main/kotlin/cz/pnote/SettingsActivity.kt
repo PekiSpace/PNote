@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
@@ -24,6 +25,7 @@ class SettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         P.init(this)
+        setTheme(P.themeRes)
         db = NoteDb.get(this)
         prefs = Prefs(this)
 
@@ -83,6 +85,19 @@ class SettingsActivity : Activity() {
                 pickBackground()
             })
             box.addView(bg)
+
+            box.addView(label("Velikost písma", P.SIZE_LABEL, P.DIM), lp(MATCH, WRAP).apply { topMargin = dp(14); bottomMargin = dp(6) })
+            val sizes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            listOf(0.9f to "Malé", 1f to "Střední", 1.15f to "Velké", 1.3f to "Největší").forEach { (v, name) ->
+                sizes.addView(pill(name, active = kotlin.math.abs(prefs.fontScale - v) < 0.01f) {
+                    prefs.fontScale = v
+                    themeChanged()
+                }, lp(WRAP, WRAP).apply { rightMargin = dp(8) })
+            }
+            box.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(sizes)
+            })
         })
 
         // Řazení

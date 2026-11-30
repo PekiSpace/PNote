@@ -163,6 +163,11 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("customBg", false)
         set(v) = sp.edit().putBoolean("customBg", v).apply()
 
+    /** násobek velikosti písma: 0.9 / 1.0 / 1.15 / 1.3 */
+    var fontScale: Float
+        get() = sp.getFloat("fontScale", 1f)
+        set(v) = sp.edit().putFloat("fontScale", v).apply()
+
     /** zobrazení v dlaždicích místo seznamu */
     var tiles: Boolean
         get() = sp.getBoolean("tiles", false)

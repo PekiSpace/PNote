@@ -36,6 +36,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         P.init(this)
+        setTheme(P.themeRes)
         themeVersion = P.version
         db = NoteDb.get(this)
         prefs = Prefs(this)
@@ -63,6 +64,7 @@ class MainActivity : Activity() {
 
         // Hledání
         search = EditText(this).apply {
+                styleCursor()
             hint = "Hledat v poznámkách"
             setHintTextColor(P.DIM)
             setTextColor(P.TEXT)

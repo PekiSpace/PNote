@@ -25,6 +25,7 @@ import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.text.SimpleDateFormat
@@ -65,11 +66,17 @@ object P {
         private set
 
     // Velikosti písma (sp)
-    const val SIZE_NAME = 24f      // názvy
-    const val SIZE_BIG = 28f       // velká čísla
-    const val SIZE_ROW = 14f       // nadpisy karet, řádky
-    const val SIZE_PILL = 12f      // pilulky, tlačítka
-    const val SIZE_LABEL = 12f     // popisky
+    // (násobí se volbou Nastavení › Vzhled › Velikost písma)
+    var scale = 1f
+        private set
+    val SIZE_NAME get() = 24f * scale      // názvy
+    val SIZE_BIG get() = 28f * scale       // velká čísla
+    val SIZE_ROW get() = 14f * scale       // nadpisy karet, řádky
+    val SIZE_PILL get() = 12f * scale      // pilulky, tlačítka
+    val SIZE_LABEL get() = 12f * scale     // popisky
+
+    /** motiv aktivity – hlavně barva kurzoru a výběru textu */
+    val themeRes get() = if (light) R.style.Theme_PNote_Light else R.style.Theme_PNote_Dark
 
     lateinit var head: Typeface    // Space Grotesk Regular
     lateinit var body: Typeface    // Inter Regular
@@ -84,6 +91,7 @@ object P {
     fun reload(ctx: Context) {
         val prefs = Prefs(ctx)
         light = prefs.lightTheme
+        scale = prefs.fontScale
         if (light) {
             BG = 0xFFF3F3F6.toInt()
             SURFACE = 0xFFFFFFFF.toInt()
@@ -177,6 +185,17 @@ fun Context.pill(text: String, active: Boolean = false, danger: Boolean = false,
         stylePill(active, danger)
         setOnClickListener { onClick() }
     }
+
+/** Kurzor v barvě textu – je vidět na motivu i na vlastním obrázku. */
+fun EditText.styleCursor() {
+    if (Build.VERSION.SDK_INT >= 29) {
+        val w = (2 * resources.displayMetrics.density).roundToInt()
+        setTextCursorDrawable(GradientDrawable().apply {
+            setColor(P.TEXT)
+            setSize(w, 0)
+        })
+    }
+}
 
 /** Malý štítek s barevným pozadím. */
 fun Context.chip(text: String, color: Int, fg: Int = P.ON_ACCENT) = label(text, P.SIZE_LABEL, fg).apply {

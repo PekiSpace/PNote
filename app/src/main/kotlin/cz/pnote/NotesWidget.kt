@@ -42,6 +42,9 @@ class NotesWidget : AppWidgetProvider() {
             rv.setInt(R.id.widget_root, "setBackgroundResource",
                 if (light) R.drawable.widget_bg_light else R.drawable.widget_bg_dark)
             rv.setTextColor(R.id.widget_title, ctx.getColor(if (light) R.color.text_light else R.color.text_dark))
+            val sc = Prefs(ctx).fontScale
+            rv.setTextViewTextSize(R.id.widget_title, android.util.TypedValue.COMPLEX_UNIT_SP, 14f * sc)
+            rv.setTextViewTextSize(R.id.widget_empty, android.util.TypedValue.COMPLEX_UNIT_SP, 12f * sc)
             rv.setTextColor(R.id.widget_empty, ctx.getColor(if (light) R.color.dim_light else R.color.dim_dark))
 
             val svc = Intent(ctx, NotesWidgetService::class.java).apply {
@@ -104,6 +107,9 @@ class NotesWidgetService : RemoteViewsService() {
             rv.setInt(R.id.item_root, "setBackgroundResource",
                 if (light) R.drawable.widget_item_light else R.drawable.widget_item_dark)
             rv.setTextColor(R.id.item_title, ctx.getColor(if (light) R.color.text_light else R.color.text_dark))
+            val sc = Prefs(ctx).fontScale
+            rv.setTextViewTextSize(R.id.item_title, android.util.TypedValue.COMPLEX_UNIT_SP, 14f * sc)
+            rv.setTextViewTextSize(R.id.item_preview, android.util.TypedValue.COMPLEX_UNIT_SP, 12f * sc)
             rv.setTextColor(R.id.item_preview, ctx.getColor(if (light) R.color.dim_light else R.color.dim_dark))
             val title = n.displayTitle().ifEmpty { if (n.checklist) "Kontrolní seznam" else "Bez názvu" }
             rv.setTextViewText(R.id.item_title, (if (n.pinned) "● " else "") + title)

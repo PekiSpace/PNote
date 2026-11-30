@@ -45,6 +45,7 @@ class EditorActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         P.init(this)
+        setTheme(P.themeRes)
         themeVersion = P.version
         db = NoteDb.get(this)
 
@@ -87,6 +88,7 @@ class EditorActivity : Activity() {
         root.addView(bar, lp(MATCH, WRAP))
 
         titleEdit = EditText(this).apply {
+                styleCursor()
             hint = "Název"
             setText(note.title)
             setHintTextColor(P.DIM)
@@ -103,6 +105,7 @@ class EditorActivity : Activity() {
 
         // Textová poznámka
         bodyEdit = EditText(this).apply {
+                styleCursor()
             hint = "Piš…"
             setText(if (note.checklist) "" else note.body)
             setHintTextColor(P.DIM)
@@ -201,6 +204,7 @@ class EditorActivity : Activity() {
             }, lp(dp(22), dp(22)).apply { rightMargin = dp(12) })
 
             val edit = EditText(this).apply {
+                styleCursor()
                 setText(item.text)
                 hint = "Položka"
                 setHintTextColor(P.DIM)

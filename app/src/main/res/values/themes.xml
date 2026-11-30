@@ -4,10 +4,24 @@
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:colorPrimary">@color/bg</item>
         <item name="android:colorPrimaryDark">@color/bg</item>
-        <item name="android:colorAccent">@color/blue</item>
+        <item name="android:colorAccent">@color/text_dark</item>
+        <item name="android:colorControlActivated">@color/text_dark</item>
+        <item name="android:textColorHighlight">#665C7FB8</item>
         <item name="android:textColorHint">@color/dim</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <!-- tmavý motiv: kurzor a úchyty výběru světlé -->
+    <style name="Theme.PNote.Dark" parent="Theme.PNote" />
+
+    <!-- světlý motiv: kurzor a úchyty výběru v modré RAL 5026 -->
+    <style name="Theme.PNote.Light" parent="Theme.PNote">
+        <item name="android:windowBackground">@color/bg_light</item>
+        <item name="android:colorAccent">@color/blue</item>
+        <item name="android:colorControlActivated">@color/blue</item>
+        <item name="android:textColorHighlight">#550B2751</item>
+        <item name="android:textColorHint">@color/dim_light</item>
     </style>
 </resources>
