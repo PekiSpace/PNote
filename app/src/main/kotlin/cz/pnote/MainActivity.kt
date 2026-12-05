@@ -37,6 +37,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         P.init(this)
         setTheme(P.themeRes)
+        secureWindow()
         themeVersion = P.version
         db = NoteDb.get(this)
         prefs = Prefs(this)
@@ -54,6 +55,12 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         header.addView(label("PNote", P.SIZE_NAME, P.TEXT, head = true), lp(0, WRAP, 1f))
+        if (prefs.lockOn) {
+            header.addView(pill("Zamknout") {
+                Lock.lockNow()
+                lockGuard()
+            }, lp(WRAP, WRAP).apply { rightMargin = dp(8) })
+        }
         header.addView(pill("Nastavení") {
             startActivity(Intent(this, SettingsActivity::class.java))
         })
@@ -136,6 +143,7 @@ class MainActivity : Activity() {
             recreate()
             return
         }
+        if (lockGuard()) return
         if (prefs.autoPurge) db.purgeTrash(30)
         refresh()
     }
@@ -212,26 +220,19 @@ class MainActivity : Activity() {
         }
 
         if (prefs.tiles) renderTiles(notes) else {
-            for (n in notes) list.addView(card(n, tile = false), lp(MATCH, WRAP).apply { bottomMargin = dp(10) })
+            for (n in notes) list.addView(card(n, tile = false), lp(MATCH, WRAP).apply { bottomMargin = dp(8) })
         }
     }
 
-    /** Dva sloupce, každá dlaždice jde do kratšího z nich. */
+    /** Dva sloupce, dlaždice mají stejnou výšku (nadpis + 2 řádky). */
     private fun renderTiles(notes: List<Note>) {
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val right = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        row.addView(left, lp(0, WRAP, 1f).apply { rightMargin = dp(5) })
-        row.addView(right, lp(0, WRAP, 1f).apply { leftMargin = dp(5) })
-        var hl = 0
-        var hr = 0
-        for (n in notes) {
-            val h = 3 + minOf(n.preview().length / 28 + n.preview().count { it == '\n' }, 8)
-            val target = if (hl <= hr) left else right
-            if (target === left) hl += h else hr += h
-            target.addView(card(n, tile = true), lp(MATCH, WRAP).apply { bottomMargin = dp(10) })
+        for (pair in notes.chunked(2)) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(card(pair[0], tile = true), lp(0, WRAP, 1f).apply { rightMargin = dp(4) })
+            if (pair.size > 1) row.addView(card(pair[1], tile = true), lp(0, WRAP, 1f).apply { leftMargin = dp(4) })
+            else row.addView(View(this), lp(0, 1, 1f).apply { leftMargin = dp(4) })
+            list.addView(row, lp(MATCH, WRAP).apply { bottomMargin = dp(8) })
         }
-        list.addView(row, lp(MATCH, WRAP))
     }
 
     private fun sorted(notes: List<Note>): List<Note> {
@@ -246,47 +247,50 @@ class MainActivity : Activity() {
         return if (filter == Filter.TRASH) byField else byField.sortedByDescending { it.pinned }
     }
 
+    /** Kompaktní karta: nadpis (vpravo stav seznamu a datum) + 2 řádky náhledu. */
     private fun card(n: Note, tile: Boolean): View {
         val pinned = n.pinned && !n.inTrash
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(if (tile) 14 else 16), dp(14), dp(if (tile) 14 else 16), dp(14))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
             background = ripple(
-                if (pinned) rounded(P.SURFACE, dpf(16), P.BLUE, dp(2))
-                else rounded(P.SURFACE, dpf(16), P.LINE, dp(1))
+                if (pinned) rounded(P.SURFACE, dpf(14), P.BLUE, dp(2))
+                else rounded(P.SURFACE, dpf(14), P.LINE, dp(1))
             )
         }
 
-        val title = n.displayTitle()
-        val preview = n.preview()
+        val title = n.displayTitle().ifEmpty { if (n.checklist) "Kontrolní seznam" else "Bez názvu" }
+        val preview = n.preview().replace(Regex("\\n\\s*\\n+"), "\n")
 
-        if (pinned || n.checklist) {
-            val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            if (pinned) chips.addView(chip("Připnuto", P.BLUE), lp(WRAP, WRAP).apply { rightMargin = dp(6) })
+        val meta = buildList {
             if (n.checklist) {
                 val (all, done) = Checklist.counts(n.body)
-                chips.addView(chip("Seznam $done/$all", P.SURFACE_HI, P.TEXT))
+                add("$done/$all")
             }
-            box.addView(chips, lp(MATCH, WRAP).apply { bottomMargin = dp(8) })
-        }
+            if (!tile) add(if (n.inTrash) "v koši od " + Fmt.date(n.trashed) else Fmt.date(n.updated))
+        }.joinToString(" · ")
 
-        if (title.isNotEmpty() || preview.isEmpty()) {
-            box.addView(label(title.ifEmpty { "Bez názvu" }, P.SIZE_ROW, P.TEXT, head = true).apply {
-                maxLines = if (tile) 3 else 2
-                ellipsize = TextUtils.TruncateAt.END
-            }, lp(MATCH, WRAP))
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
+        head.addView(label(title, P.SIZE_ROW, P.TEXT, head = true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }, lp(0, WRAP, 1f))
+        if (meta.isNotEmpty()) {
+            head.addView(label(meta, P.SIZE_LABEL, P.DIM).apply { maxLines = 1 },
+                lp(WRAP, WRAP).apply { leftMargin = dp(8) })
+        }
+        box.addView(head, lp(MATCH, WRAP))
 
-        if (preview.isNotEmpty()) {
-            box.addView(label(preview.take(600), P.SIZE_LABEL, P.DIM).apply {
-                maxLines = if (tile) 10 else 4
+        if (preview.isNotEmpty() || tile) {
+            box.addView(label(preview.take(300), P.SIZE_LABEL, P.DIM).apply {
+                if (tile) setLines(2) else maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
                 setLineSpacing(dpf(2), 1f)
-            }, lp(MATCH, WRAP).apply { if (title.isNotEmpty()) topMargin = dp(6) })
+            }, lp(MATCH, WRAP).apply { topMargin = dp(4) })
         }
-
-        val dateText = if (n.inTrash) "V koši od " + Fmt.date(n.trashed) else Fmt.date(n.updated)
-        box.addView(label(dateText, P.SIZE_LABEL, P.DIM), lp(MATCH, WRAP).apply { topMargin = dp(8) })
 
         box.setOnClickListener {
             if (n.inTrash) trashMenu(n) else open(n)
@@ -350,6 +354,7 @@ class MainActivity : Activity() {
             putExtra(Intent.EXTRA_TEXT, n.shareText())
             if (n.title.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, n.title.trim())
         }
+        Lock.allowExternal()
         startActivity(Intent.createChooser(send, "Sdílet poznámku"))
     }
 }

@@ -46,6 +46,9 @@ class NotesWidget : AppWidgetProvider() {
             rv.setTextViewTextSize(R.id.widget_title, android.util.TypedValue.COMPLEX_UNIT_SP, 14f * sc)
             rv.setTextViewTextSize(R.id.widget_empty, android.util.TypedValue.COMPLEX_UNIT_SP, 12f * sc)
             rv.setTextColor(R.id.widget_empty, ctx.getColor(if (light) R.color.dim_light else R.color.dim_dark))
+            // se zámkem widget poznámky neukazuje
+            rv.setTextViewText(R.id.widget_empty,
+                if (Prefs(ctx).lockOn) "PNote je zamčený\nklepni na název" else "Žádné poznámky")
 
             val svc = Intent(ctx, NotesWidgetService::class.java).apply {
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
@@ -92,6 +95,10 @@ class NotesWidgetService : RemoteViewsService() {
         override fun onDestroy() {}
 
         override fun onDataSetChanged() {
+            if (Prefs(ctx).lockOn) {
+                notes = emptyList()
+                return
+            }
             notes = NoteDb.get(ctx).all()
                 .filter { !it.inTrash }
                 .sortedWith(compareByDescending<Note> { it.pinned }.thenByDescending { it.updated })

@@ -294,6 +294,83 @@ fun Activity.sheet(title: String?, items: List<SheetItem>) {
     }
 }
 
+/**
+ * Dotaz na heslo ve vzhledu P. S [confirm] se heslo zadává dvakrát.
+ * Prázdné heslo jde potvrdit, jen když [allowEmpty].
+ */
+fun Activity.askPassword(
+    title: String,
+    note: String?,
+    okLabel: String,
+    confirm: Boolean,
+    allowEmpty: Boolean,
+    onOk: (String) -> Unit
+) {
+    val d = Dialog(this)
+    d.requestWindowFeature(Window.FEATURE_NO_TITLE)
+    val box = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(P.SURFACE, dpf(20), P.LINE, dp(1))
+        setPadding(dp(18), dp(16), dp(18), dp(14))
+    }
+    box.addView(label(title, P.SIZE_ROW, P.TEXT, head = true))
+    if (!note.isNullOrBlank()) {
+        box.addView(label(note, P.SIZE_LABEL, P.DIM).apply { setLineSpacing(dpf(2), 1f) },
+            lp(MATCH, WRAP).apply { topMargin = dp(4) })
+    }
+    fun field(hintText: String) = EditText(this).apply {
+        styleCursor()
+        hint = hintText
+        setHintTextColor(P.DIM)
+        setTextColor(P.TEXT)
+        textSize = P.SIZE_ROW
+        typeface = P.body
+        isSingleLine = true
+        inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        background = rounded(P.SURFACE_HI, dpf(12), P.LINE, dp(1))
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+    }
+    val pw = field("Heslo")
+    box.addView(pw, lp(MATCH, WRAP).apply { topMargin = dp(12) })
+    val pw2 = if (confirm) field("Heslo znovu").also {
+        box.addView(it, lp(MATCH, WRAP).apply { topMargin = dp(8) })
+    } else null
+    val err = label("", P.SIZE_LABEL, P.TEXT).apply { visibility = View.GONE }
+    box.addView(err, lp(MATCH, WRAP).apply { topMargin = dp(6) })
+
+    val row = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.END
+    }
+    row.addView(pill("Zrušit") { d.dismiss() }, lp(WRAP, WRAP).apply { rightMargin = dp(8) })
+    row.addView(pill(okLabel, active = true) {
+        val a = pw.text.toString()
+        val problem = when {
+            a.isEmpty() && !allowEmpty -> "Zadej heslo"
+            pw2 != null && a != pw2.text.toString() -> "Hesla se neshodují"
+            else -> null
+        }
+        if (problem != null) {
+            err.text = problem
+            err.visibility = View.VISIBLE
+        } else {
+            d.dismiss()
+            onOk(a)
+        }
+    })
+    box.addView(row, lp(MATCH, WRAP).apply { topMargin = dp(12) })
+
+    d.setContentView(box)
+    d.show()
+    d.window?.apply {
+        setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        setLayout(resources.displayMetrics.widthPixels - dp(48), WRAP)
+        setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        if (Prefs(this@askPassword).lockOn) addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    }
+    pw.requestFocus()
+}
+
 object Fmt {
     private val cs: Locale = Locale.forLanguageTag("cs-CZ")
 

@@ -41,17 +41,21 @@ class EditorActivity : Activity() {
     private var savedBody = ""
     private var savedChecklist = false
     private var closed = false
+    /** otevřená existující poznámka – chrání ji zámek; nová poznámka jde napsat i zamčená */
+    private var guarded = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         P.init(this)
         setTheme(P.themeRes)
+        secureWindow()
         themeVersion = P.version
         db = NoteDb.get(this)
 
         val id = savedInstanceState?.getLong(EXTRA_ID, 0L)?.takeIf { it != 0L }
             ?: intent.getLongExtra(EXTRA_ID, 0L)
         note = (if (id != 0L) db.get(id) else null) ?: Note()
+        guarded = intent.getLongExtra(EXTRA_ID, 0L) != 0L
 
         val shared = id == 0L && intent?.action == Intent.ACTION_SEND
         if (shared) {
@@ -146,6 +150,15 @@ class EditorActivity : Activity() {
         setContentView(root)
         edgeToEdge(root)
         applyMode(focusFirst = false)
+
+        if (note.broken) {
+            titleEdit.isEnabled = false
+            bodyEdit.isEnabled = false
+            listScroll.visibility = View.GONE
+            bodyEdit.visibility = View.VISIBLE
+            bodyEdit.setText(Crypto.BROKEN)
+            modePill.visibility = View.GONE
+        }
 
         if (note.id == 0L && savedInstanceState == null) {
             when {
@@ -328,7 +341,7 @@ class EditorActivity : Activity() {
 
     /** Ukládá se samo – při odchodu z obrazovky. */
     private fun save() {
-        if (closed) return
+        if (closed || note.broken) return
         readFields()
         if (note.isBlank) {
             if (note.id != 0L) {
@@ -371,6 +384,7 @@ class EditorActivity : Activity() {
             putExtra(Intent.EXTRA_TEXT, text)
             if (note.title.isNotEmpty()) putExtra(Intent.EXTRA_SUBJECT, note.title)
         }
+        Lock.allowExternal()
         startActivity(Intent.createChooser(send, "Sdílet poznámku"))
     }
 
@@ -390,7 +404,11 @@ class EditorActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (themeVersion != P.version) recreate()
+        if (themeVersion != P.version) {
+            recreate()
+            return
+        }
+        if (guarded) lockGuard()
     }
 
     override fun onPause() {

@@ -16,7 +16,13 @@ class SettingsActivity : Activity() {
         private const val REQ_EXPORT = 1
         private const val REQ_IMPORT = 2
         private const val REQ_BG = 3
+        private const val REQ_LOCK_ON = 4
+        private const val REQ_LOCK_OFF = 5
+        private const val REQ_PIN_CHANGE = 6
     }
+
+    /** heslo pro právě probíhající export (prázdné = nešifrovaná záloha) */
+    private var exportPassword = ""
 
     private lateinit var db: NoteDb
     private lateinit var prefs: Prefs
@@ -26,6 +32,7 @@ class SettingsActivity : Activity() {
         super.onCreate(savedInstanceState)
         P.init(this)
         setTheme(P.themeRes)
+        secureWindow()
         db = NoteDb.get(this)
         prefs = Prefs(this)
 
@@ -112,6 +119,42 @@ class SettingsActivity : Activity() {
             box.addView(row)
         })
 
+        // Zabezpečení
+        content.addView(section(
+            "Zabezpečení",
+            "Poznámky jsou v telefonu vždy zašifrované (AES-256, klíč v úložišti klíčů Androidu). " +
+                "Zámek brání v otevření aplikace a skryje ji v přehledu aplikací i z widgetu. " +
+                "Zapomenutý PIN nejde obnovit – měj zálohu."
+        ) { box ->
+            box.addView(switchRow("Zámek PINem", prefs.lockOn) {
+                if (prefs.lockOn) startLock(LockActivity.VERIFY, REQ_LOCK_OFF)
+                else startLock(LockActivity.SETUP, REQ_LOCK_ON)
+            })
+            if (prefs.lockOn) {
+                if (biometricAvailable()) {
+                    box.addView(switchRow("Odemykat otiskem / obličejem", prefs.bio) {
+                        prefs.bio = !prefs.bio
+                        render()
+                    }, lp(MATCH, WRAP).apply { topMargin = dp(10) })
+                }
+                box.addView(label("Zamknout po odchodu z aplikace", P.SIZE_LABEL, P.DIM),
+                    lp(MATCH, WRAP).apply { topMargin = dp(14); bottomMargin = dp(6) })
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                listOf(0L to "Hned", 60_000L to "Za 1 min", 300_000L to "Za 5 min").forEach { (ms, name) ->
+                    row.addView(pill(name, active = prefs.lockTimeout == ms) {
+                        prefs.lockTimeout = ms
+                        render()
+                    }, lp(WRAP, WRAP).apply { rightMargin = dp(8) })
+                }
+                box.addView(HorizontalScrollView(this).apply {
+                    isHorizontalScrollBarEnabled = false
+                    addView(row)
+                })
+                box.addView(pill("Změnit PIN") { startLock(LockActivity.VERIFY, REQ_PIN_CHANGE) },
+                    lp(WRAP, WRAP).apply { topMargin = dp(14) })
+            }
+        })
+
         // Koš
         content.addView(section("Koš", "Smazané poznámky čekají v koši, odkud je jde obnovit.") { box ->
             box.addView(switchRow("Mazat z koše po 30 dnech", prefs.autoPurge) {
@@ -125,7 +168,7 @@ class SettingsActivity : Activity() {
         content.addView(section(
             "Záloha",
             "Všechny poznámky (i z koše) do jednoho souboru JSON – třeba pro přenos do nového telefonu. " +
-                "Import přidá nové a přepíše jen starší verze."
+                "S heslem je soubor zašifrovaný, bez hesla čitelný. Import přidá nové a přepíše jen starší verze."
         ) { box ->
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             row.addView(pill("Exportovat", active = true) { export() }, lp(WRAP, WRAP).apply { rightMargin = dp(8) })
@@ -176,6 +219,23 @@ class SettingsActivity : Activity() {
         return row
     }
 
+    override fun onResume() {
+        super.onResume()
+        lockGuard()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startLock(mode: Int, req: Int) {
+        startActivityForResult(Intent(this, LockActivity::class.java).putExtra(LockActivity.EXTRA_MODE, mode), req)
+    }
+
+    /** Zámek zapnut / vypnut: obnovit okna (skrytí v přehledu), widget a hlavní obrazovku. */
+    private fun lockChanged() {
+        P.reload(this)
+        NotesWidget.updateAll(this)
+        recreate()
+    }
+
     private fun themeChanged() {
         P.reload(this)
         NotesWidget.updateAll(this)
@@ -188,16 +248,30 @@ class SettingsActivity : Activity() {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "image/*"
         }
+        Lock.allowExternal()
         startActivityForResult(i, REQ_BG)
     }
 
-    @Suppress("DEPRECATION")
     private fun export() {
+        askPassword(
+            "Heslo zálohy",
+            "S heslem bude soubor zašifrovaný. Bez hesla (nech prázdné) se uloží jako čitelný text. " +
+                "Zapomenuté heslo nejde obnovit.",
+            "Pokračovat", confirm = true, allowEmpty = true
+        ) { pw ->
+            exportPassword = pw
+            pickExportFile()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun pickExportFile() {
         val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/json"
             putExtra(Intent.EXTRA_TITLE, "PNote_zaloha_" + Fmt.fileDate(System.currentTimeMillis()) + ".json")
         }
+        Lock.allowExternal()
         startActivityForResult(i, REQ_EXPORT)
     }
 
@@ -208,6 +282,7 @@ class SettingsActivity : Activity() {
             type = "*/*"
             putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain", "application/octet-stream"))
         }
+        Lock.allowExternal()
         startActivityForResult(i, REQ_IMPORT)
     }
 
@@ -215,6 +290,23 @@ class SettingsActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        when (requestCode) {
+            REQ_LOCK_ON -> {
+                if (resultCode == RESULT_OK) lockChanged()
+                return
+            }
+            REQ_LOCK_OFF -> {
+                if (resultCode == RESULT_OK) {
+                    prefs.clearLock()
+                    lockChanged()
+                }
+                return
+            }
+            REQ_PIN_CHANGE -> {
+                if (resultCode == RESULT_OK) startLock(LockActivity.SETUP, REQ_LOCK_ON)
+                return
+            }
+        }
         val uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
         try {
@@ -228,24 +320,56 @@ class SettingsActivity : Activity() {
                     }
                 }
                 REQ_EXPORT -> {
-                    val notes = db.all()
-                    contentResolver.openOutputStream(uri, "wt")?.use {
-                        it.write(Backup.toJson(notes).toByteArray(Charsets.UTF_8))
-                    } ?: error("Soubor nejde zapsat")
-                    toast("Exportováno: " + Fmt.notes(notes.size))
+                    val pw = exportPassword
+                    exportPassword = ""
+                    background {
+                        val notes = db.all()
+                        val plain = Backup.toJson(notes)
+                        val out = if (pw.isEmpty()) plain else BackupCrypto.encrypt(plain, pw)
+                        contentResolver.openOutputStream(uri, "wt")?.use {
+                            it.write(out.toByteArray(Charsets.UTF_8))
+                        } ?: error("Soubor nejde zapsat")
+                        "Exportováno" + (if (pw.isEmpty()) " (bez hesla): " else " (šifrovaně): ") + Fmt.notes(notes.size)
+                    }
                 }
                 REQ_IMPORT -> {
                     val json = contentResolver.openInputStream(uri)?.use {
                         it.readBytes().toString(Charsets.UTF_8)
                     } ?: error("Soubor nejde přečíst")
-                    val (added, updated) = Backup.import(db, json)
-                    toast("Importováno – nové: $added, aktualizované: $updated")
-                    render()
+                    if (BackupCrypto.isEncrypted(json)) {
+                        askPassword("Heslo zálohy", "Záloha je zašifrovaná.", "Importovat",
+                            confirm = false, allowEmpty = false) { pw ->
+                            background { importJson(BackupCrypto.decrypt(json, pw)) }
+                        }
+                    } else {
+                        background { importJson(json) }
+                    }
                 }
             }
         } catch (e: Exception) {
             toast("Chyba: " + (e.message ?: e.javaClass.simpleName))
         }
+    }
+
+    private fun importJson(json: String): String {
+        val (added, updated) = Backup.import(db, json)
+        return "Importováno – nové: $added, aktualizované: $updated"
+    }
+
+    /** Šifrování hesla chvíli trvá – mimo hlavní vlákno, výsledek jako toast. */
+    private fun background(work: () -> String) {
+        toast("Pracuji…")
+        Thread {
+            val result = try {
+                work()
+            } catch (e: Exception) {
+                "Chyba: " + (e.message ?: e.javaClass.simpleName)
+            }
+            runOnUiThread {
+                toast(result)
+                if (!isFinishing && !isDestroyed) render()
+            }
+        }.start()
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()

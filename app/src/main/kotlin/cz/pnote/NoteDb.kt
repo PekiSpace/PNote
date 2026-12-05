@@ -20,7 +20,9 @@ data class Note(
     /** 0 = není v koši, jinak čas přesunu do koše */
     var trashed: Long = 0,
     /** kontrolní seznam místo textu */
-    var checklist: Boolean = false
+    var checklist: Boolean = false,
+    /** obsah nejde dešifrovat – při ukládání se název a text nepřepíšou */
+    var broken: Boolean = false
 ) {
     val inTrash get() = trashed > 0
     val isBlank get() = title.isBlank() && body.isBlank()
@@ -40,11 +42,15 @@ data class Note(
             .filter { it.isNotEmpty() }.joinToString("\n\n")
 }
 
-/** Poznámky leží jen v telefonu, v soukromé databázi aplikace. */
+/**
+ * Poznámky leží jen v telefonu, v soukromé databázi aplikace.
+ * Název a text jsou zašifrované (viz [Crypto]), smazaná data SQLite přepisuje nulami.
+ */
 class NoteDb private constructor(ctx: Context) :
-    SQLiteOpenHelper(ctx.applicationContext, "pnote.db", null, 2) {
+    SQLiteOpenHelper(ctx.applicationContext, "pnote.db", null, 3) {
 
     private val app: Context = ctx.applicationContext
+    private var migrated = false
 
     companion object {
         @Volatile private var inst: NoteDb? = null
@@ -70,24 +76,58 @@ class NoteDb private constructor(ctx: Context) :
         )
     }
 
+    override fun onConfigure(db: SQLiteDatabase) {
+        db.rawQuery("PRAGMA secure_delete = ON", null).use { it.moveToFirst() }
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) db.execSQL("ALTER TABLE $T ADD COLUMN checklist INTEGER NOT NULL DEFAULT 0")
+        if (oldVersion < 3) encryptExisting(db)
+    }
+
+    /** 1.5: zašifrovat poznámky uložené dřívějšími verzemi. */
+    private fun encryptExisting(db: SQLiteDatabase) {
+        val rows = ArrayList<Triple<Long, String, String>>()
+        db.query(T, arrayOf("id", "title", "body"), null, null, null, null, null).use { c ->
+            while (c.moveToNext()) rows.add(Triple(c.getLong(0), c.getString(1), c.getString(2)))
+        }
+        for ((id, title, body) in rows) {
+            val v = ContentValues().apply {
+                put("title", if (Crypto.isEncrypted(title)) title else Crypto.enc(title))
+                put("body", if (Crypto.isEncrypted(body)) body else Crypto.enc(body))
+            }
+            db.update(T, v, "id = ?", arrayOf(id.toString()))
+        }
+        migrated = true
+    }
+
+    /** Po šifrování setřást soubor, aby v něm nezůstaly staré čitelné stránky. */
+    override fun onOpen(db: SQLiteDatabase) {
+        if (migrated) {
+            migrated = false
+            try { db.execSQL("VACUUM") } catch (e: Exception) {}
+        }
     }
 
     /** Po každé změně obnovit widget na ploše. */
     private fun changed() = NotesWidget.refresh(app)
 
-    private fun Cursor.toNote() = Note(
-        id = getLong(getColumnIndexOrThrow("id")),
-        uid = getString(getColumnIndexOrThrow("uid")),
-        title = getString(getColumnIndexOrThrow("title")),
-        body = getString(getColumnIndexOrThrow("body")),
-        pinned = getInt(getColumnIndexOrThrow("pinned")) != 0,
-        created = getLong(getColumnIndexOrThrow("created")),
-        updated = getLong(getColumnIndexOrThrow("updated")),
-        trashed = getLong(getColumnIndexOrThrow("trashed")),
-        checklist = getInt(getColumnIndexOrThrow("checklist")) != 0
-    )
+    private fun Cursor.toNote(): Note {
+        val title = Crypto.dec(getString(getColumnIndexOrThrow("title")))
+        val body = Crypto.dec(getString(getColumnIndexOrThrow("body")))
+        return Note(
+            id = getLong(getColumnIndexOrThrow("id")),
+            uid = getString(getColumnIndexOrThrow("uid")),
+            title = title,
+            body = body,
+            pinned = getInt(getColumnIndexOrThrow("pinned")) != 0,
+            created = getLong(getColumnIndexOrThrow("created")),
+            updated = getLong(getColumnIndexOrThrow("updated")),
+            trashed = getLong(getColumnIndexOrThrow("trashed")),
+            checklist = getInt(getColumnIndexOrThrow("checklist")) != 0,
+            broken = title == Crypto.BROKEN || body == Crypto.BROKEN
+        )
+    }
 
     private fun query(where: String?, args: Array<String>?): List<Note> {
         val out = ArrayList<Note>()
@@ -106,8 +146,10 @@ class NoteDb private constructor(ctx: Context) :
     fun save(n: Note): Long {
         val v = ContentValues().apply {
             put("uid", n.uid)
-            put("title", n.title)
-            put("body", n.body)
+            if (!n.broken) {
+                put("title", Crypto.enc(n.title))
+                put("body", Crypto.enc(n.body))
+            }
             put("pinned", if (n.pinned) 1 else 0)
             put("created", n.created)
             put("updated", n.updated)
@@ -115,6 +157,7 @@ class NoteDb private constructor(ctx: Context) :
             put("checklist", if (n.checklist) 1 else 0)
         }
         if (n.id == 0L) {
+            if (n.broken) return 0
             n.id = writableDatabase.insertOrThrow(T, null, v)
         } else {
             writableDatabase.update(T, v, "id = ?", arrayOf(n.id.toString()))
@@ -172,13 +215,62 @@ class Prefs(ctx: Context) {
     var tiles: Boolean
         get() = sp.getBoolean("tiles", false)
         set(v) = sp.edit().putBoolean("tiles", v).apply()
+
+    // ---------- zámek aplikace ----------
+
+    var lockOn: Boolean
+        get() = sp.getBoolean("lockOn", false)
+        set(v) = sp.edit().putBoolean("lockOn", v).apply()
+
+    val pinSalt: String get() = sp.getString("pinSalt", "") ?: ""
+    val pinHash: String get() = sp.getString("pinHash", "") ?: ""
+    val pinLen: Int get() = sp.getInt("pinLen", 4)
+
+    /** odemykání otiskem / obličejem */
+    var bio: Boolean
+        get() = sp.getBoolean("bio", false)
+        set(v) = sp.edit().putBoolean("bio", v).apply()
+
+    /** po jak dlouhé době na pozadí se zamkne (ms) */
+    var lockTimeout: Long
+        get() = sp.getLong("lockTimeout", 0L)
+        set(v) = sp.edit().putLong("lockTimeout", v).apply()
+
+    var pinFails: Int
+        get() = sp.getInt("pinFails", 0)
+        set(v) = sp.edit().putInt("pinFails", v).apply()
+
+    var lockoutUntil: Long
+        get() = sp.getLong("lockoutUntil", 0L)
+        set(v) = sp.edit().putLong("lockoutUntil", v).apply()
+
+    fun setPin(pin: String) {
+        val salt = PinHash.newSalt()
+        sp.edit()
+            .putString("pinSalt", salt)
+            .putString("pinHash", PinHash.hash(pin, salt))
+            .putInt("pinLen", pin.length)
+            .putInt("pinFails", 0)
+            .putLong("lockoutUntil", 0L)
+            .apply()
+    }
+
+    fun clearLock() {
+        sp.edit()
+            .putBoolean("lockOn", false)
+            .putBoolean("bio", false)
+            .remove("pinSalt").remove("pinHash").remove("pinLen")
+            .putInt("pinFails", 0)
+            .putLong("lockoutUntil", 0L)
+            .apply()
+    }
 }
 
 /** Záloha do souboru JSON – pro přenos do nového telefonu. Nic se nikam neposílá. */
 object Backup {
     fun toJson(notes: List<Note>): String {
         val arr = JSONArray()
-        for (n in notes) {
+        for (n in notes.filter { !it.broken }) {
             arr.put(JSONObject().apply {
                 put("uid", n.uid)
                 put("title", n.title)
