@@ -371,6 +371,87 @@ fun Activity.askPassword(
     pw.requestFocus()
 }
 
+/** Smíchá barvu [a] s [b] v poměru [t] (0 = a, 1 = b). */
+fun blend(a: Int, b: Int, t: Float): Int {
+    fun ch(x: Int, y: Int) = (x + (y - x) * t).roundToInt().coerceIn(0, 255)
+    return Color.argb(
+        255,
+        ch(Color.red(a), Color.red(b)),
+        ch(Color.green(a), Color.green(b)),
+        ch(Color.blue(a), Color.blue(b))
+    )
+}
+
+/** Prázdný dialog ve vzhledu P s nadpisem a poznámkou; obsah se přidá do vráceného boxu. */
+fun Activity.dialogBox(title: String, note: String?): Pair<Dialog, LinearLayout> {
+    val d = Dialog(this)
+    d.requestWindowFeature(Window.FEATURE_NO_TITLE)
+    val box = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(P.SURFACE, dpf(20), P.LINE, dp(1))
+        setPadding(dp(18), dp(16), dp(18), dp(14))
+    }
+    box.addView(label(title, P.SIZE_ROW, P.TEXT, head = true))
+    if (!note.isNullOrBlank()) {
+        box.addView(label(note, P.SIZE_LABEL, P.DIM).apply { setLineSpacing(dpf(2), 1f) },
+            lp(MATCH, WRAP).apply { topMargin = dp(4) })
+    }
+    d.setContentView(box)
+    return d to box
+}
+
+/** Tlačítka Zrušit / [okLabel] na konec dialogu. */
+fun Activity.dialogButtons(d: Dialog, box: LinearLayout, okLabel: String, onOk: () -> Unit) {
+    val row = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.END
+    }
+    row.addView(pill("Zrušit") { d.dismiss() }, lp(WRAP, WRAP).apply { rightMargin = dp(8) })
+    row.addView(pill(okLabel, active = true) {
+        d.dismiss()
+        onOk()
+    })
+    box.addView(row, lp(MATCH, WRAP).apply { topMargin = dp(14) })
+}
+
+fun Activity.showDialog(d: Dialog, keyboard: Boolean = false) {
+    d.show()
+    d.window?.apply {
+        setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        setLayout(resources.displayMetrics.widthPixels - dp(48), WRAP)
+        if (keyboard) setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        if (Prefs(this@showDialog).lockOn) addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    }
+}
+
+/** Výběr barvy poznámky – kolečka, vybrané má obrys. */
+fun Activity.colorPicker(current: Int, onPick: (Int) -> Unit) {
+    val (d, box) = dialogBox("Barva", null)
+    val row = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER
+    }
+    for (i in 0 until NoteColors.count) {
+        val c = NoteColors.of(i)
+        val dot = label(if (i == 0) "–" else "", P.SIZE_ROW, P.DIM).apply {
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            background = rounded(
+                if (i == 0) P.SURFACE_HI else c, dpf(999),
+                if (i == current) P.TEXT else P.LINE, dp(if (i == current) 3 else 1)
+            )
+            contentDescription = NoteColors.names[i]
+            setOnClickListener {
+                d.dismiss()
+                onPick(i)
+            }
+        }
+        row.addView(dot, lp(dp(32), dp(32)).apply { setMargins(dp(4), 0, dp(4), 0) })
+    }
+    box.addView(row, lp(MATCH, WRAP).apply { topMargin = dp(16); bottomMargin = dp(6) })
+    showDialog(d)
+}
+
 object Fmt {
     private val cs: Locale = Locale.forLanguageTag("cs-CZ")
 

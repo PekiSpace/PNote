@@ -21,10 +21,18 @@ data class Note(
     var trashed: Long = 0,
     /** kontrolní seznam místo textu */
     var checklist: Boolean = false,
+    /** čas připomínky, 0 = žádná */
+    var remind: Long = 0,
+    /** index barvy z [NoteColors], 0 = bez barvy */
+    var color: Int = 0,
+    /** štítky oddělené čárkou */
+    var labels: String = "",
     /** obsah nejde dešifrovat – při ukládání se název a text nepřepíšou */
     var broken: Boolean = false
 ) {
     val inTrash get() = trashed > 0
+
+    fun labelList(): List<String> = Labels.parse(labels)
     val isBlank get() = title.isBlank() && body.isBlank()
 
     fun displayTitle(): String = title.trim().ifEmpty {
@@ -47,7 +55,7 @@ data class Note(
  * Název a text jsou zašifrované (viz [Crypto]), smazaná data SQLite přepisuje nulami.
  */
 class NoteDb private constructor(ctx: Context) :
-    SQLiteOpenHelper(ctx.applicationContext, "pnote.db", null, 3) {
+    SQLiteOpenHelper(ctx.applicationContext, "pnote.db", null, 4) {
 
     private val app: Context = ctx.applicationContext
     private var migrated = false
@@ -71,7 +79,10 @@ class NoteDb private constructor(ctx: Context) :
                 created INTEGER NOT NULL,
                 updated INTEGER NOT NULL,
                 trashed INTEGER NOT NULL DEFAULT 0,
-                checklist INTEGER NOT NULL DEFAULT 0
+                checklist INTEGER NOT NULL DEFAULT 0,
+                remind INTEGER NOT NULL DEFAULT 0,
+                color INTEGER NOT NULL DEFAULT 0,
+                labels TEXT NOT NULL DEFAULT ''
             )"""
         )
     }
@@ -83,6 +94,11 @@ class NoteDb private constructor(ctx: Context) :
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) db.execSQL("ALTER TABLE $T ADD COLUMN checklist INTEGER NOT NULL DEFAULT 0")
         if (oldVersion < 3) encryptExisting(db)
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE $T ADD COLUMN remind INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE $T ADD COLUMN color INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE $T ADD COLUMN labels TEXT NOT NULL DEFAULT ''")
+        }
     }
 
     /** 1.5: zašifrovat poznámky uložené dřívějšími verzemi. */
@@ -125,6 +141,9 @@ class NoteDb private constructor(ctx: Context) :
             updated = getLong(getColumnIndexOrThrow("updated")),
             trashed = getLong(getColumnIndexOrThrow("trashed")),
             checklist = getInt(getColumnIndexOrThrow("checklist")) != 0,
+            remind = getLong(getColumnIndexOrThrow("remind")),
+            color = getInt(getColumnIndexOrThrow("color")),
+            labels = Crypto.dec(getString(getColumnIndexOrThrow("labels"))).let { if (it == Crypto.BROKEN) "" else it },
             broken = title == Crypto.BROKEN || body == Crypto.BROKEN
         )
     }
@@ -138,6 +157,15 @@ class NoteDb private constructor(ctx: Context) :
     }
 
     fun all(): List<Note> = query(null, null)
+
+    /** poznámky s připomínkou v budoucnu – po restartu telefonu se znovu naplánují */
+    fun withReminders(): List<Note> = query("remind > ? AND trashed = 0", arrayOf(System.currentTimeMillis().toString()))
+
+    /** všechny použité štítky, abecedně */
+    fun allLabels(): List<String> {
+        val col = java.text.Collator.getInstance(java.util.Locale.forLanguageTag("cs-CZ"))
+        return all().filter { !it.inTrash }.flatMap { it.labelList() }.distinctBy { it.lowercase() }.sortedWith(col)
+    }
 
     fun get(id: Long): Note? = query("id = ?", arrayOf(id.toString())).firstOrNull()
 
@@ -155,6 +183,9 @@ class NoteDb private constructor(ctx: Context) :
             put("updated", n.updated)
             put("trashed", n.trashed)
             put("checklist", if (n.checklist) 1 else 0)
+            put("remind", n.remind)
+            put("color", n.color)
+            put("labels", Crypto.enc(Labels.join(n.labelList())))
         }
         if (n.id == 0L) {
             if (n.broken) return 0
@@ -162,16 +193,19 @@ class NoteDb private constructor(ctx: Context) :
         } else {
             writableDatabase.update(T, v, "id = ?", arrayOf(n.id.toString()))
         }
+        Reminders.schedule(app, n)
         changed()
         return n.id
     }
 
     fun delete(id: Long) {
         writableDatabase.delete(T, "id = ?", arrayOf(id.toString()))
+        Reminders.cancel(app, id)
         changed()
     }
 
     fun emptyTrash() {
+        for (n in query("trashed > 0", null)) Reminders.cancel(app, n.id)
         writableDatabase.delete(T, "trashed > 0", null)
         changed()
     }
@@ -179,6 +213,7 @@ class NoteDb private constructor(ctx: Context) :
     /** Smaže poznámky, které jsou v koši déle než [days] dní. */
     fun purgeTrash(days: Int) {
         val limit = System.currentTimeMillis() - days * 24L * 60 * 60 * 1000
+        for (old in query("trashed > 0 AND trashed < ?", arrayOf(limit.toString()))) Reminders.cancel(app, old.id)
         val n = writableDatabase.delete(T, "trashed > 0 AND trashed < ?", arrayOf(limit.toString()))
         if (n > 0) changed()
     }
@@ -215,6 +250,27 @@ class Prefs(ctx: Context) {
     var tiles: Boolean
         get() = sp.getBoolean("tiles", false)
         set(v) = sp.edit().putBoolean("tiles", v).apply()
+
+    // ---------- automatická záloha ----------
+
+    /** složka (strom SAF) pro automatické zálohy, prázdné = vypnuto */
+    var autoBackupDir: String
+        get() = sp.getString("autoBackupDir", "") ?: ""
+        set(v) = sp.edit().putString("autoBackupDir", v).apply()
+
+    /** heslo automatické zálohy – uložené zašifrované klíčem z úložiště klíčů */
+    var autoBackupPassword: String
+        get() = Crypto.dec(sp.getString("autoBackupPw", "") ?: "").let { if (it == Crypto.BROKEN) "" else it }
+        set(v) = sp.edit().putString("autoBackupPw", Crypto.enc(v)).apply()
+
+    var lastAutoBackup: Long
+        get() = sp.getLong("lastAutoBackup", 0L)
+        set(v) = sp.edit().putLong("lastAutoBackup", v).apply()
+
+    /** text poslední chyby automatické zálohy, prázdné = v pořádku */
+    var autoBackupError: String
+        get() = sp.getString("autoBackupError", "") ?: ""
+        set(v) = sp.edit().putString("autoBackupError", v).apply()
 
     // ---------- zámek aplikace ----------
 
@@ -280,6 +336,9 @@ object Backup {
                 put("updated", n.updated)
                 put("trashed", n.trashed)
                 put("checklist", n.checklist)
+                put("remind", n.remind)
+                put("color", n.color)
+                put("labels", n.labels)
             })
         }
         return JSONObject().apply {
@@ -308,7 +367,10 @@ object Backup {
                 created = o.optLong("created", now),
                 updated = o.optLong("updated", now),
                 trashed = o.optLong("trashed", 0),
-                checklist = o.optBoolean("checklist", false)
+                checklist = o.optBoolean("checklist", false),
+                remind = o.optLong("remind", 0),
+                color = o.optInt("color", 0),
+                labels = o.optString("labels", "")
             )
             val existing = db.byUid(incoming.uid)
             if (existing == null) {

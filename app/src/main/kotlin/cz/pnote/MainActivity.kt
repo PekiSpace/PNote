@@ -3,6 +3,8 @@ package cz.pnote
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
@@ -15,7 +17,6 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import java.text.Collator
 import java.util.Locale
 
@@ -32,6 +33,11 @@ class MainActivity : Activity() {
     private lateinit var pills: LinearLayout
     private lateinit var fab: TextView
     private var filter = Filter.ALL
+    /** vybraný štítek (filtr), null = žádný */
+    private var labelFilter: String? = null
+    private lateinit var undoBar: LinearLayout
+    private val handler = Handler(Looper.getMainLooper())
+    private val hideUndo = Runnable { undoBar.visibility = View.GONE }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -133,8 +139,41 @@ class MainActivity : Activity() {
             bottomMargin = dp(20)
         })
 
+        // „Přesunuto do koše · Vrátit“
+        undoBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(P.SURFACE_HI, dpf(14), P.LINE, dp(1))
+            elevation = dpf(6)
+            setPadding(dp(14), dp(6), dp(6), dp(6))
+            visibility = View.GONE
+        }
+        undoBar.addView(label("Přesunuto do koše", P.SIZE_ROW, P.TEXT), lp(0, WRAP, 1f))
+        root.addView(undoBar, FrameLayout.LayoutParams(MATCH, WRAP).apply {
+            gravity = Gravity.BOTTOM
+            leftMargin = dp(16)
+            rightMargin = dp(92)
+            bottomMargin = dp(26)
+        })
+
         setContentView(root)
         edgeToEdge(root)
+    }
+
+    private fun showUndo(id: Long) {
+        if (undoBar.childCount > 1) undoBar.removeViewAt(1)
+        undoBar.addView(pill("Vrátit", active = true) {
+            handler.removeCallbacks(hideUndo)
+            undoBar.visibility = View.GONE
+            db.get(id)?.let {
+                it.trashed = 0
+                db.save(it)
+            }
+            refresh()
+        })
+        undoBar.visibility = View.VISIBLE
+        handler.removeCallbacks(hideUndo)
+        handler.postDelayed(hideUndo, 6000)
     }
 
     override fun onResume() {
@@ -145,7 +184,9 @@ class MainActivity : Activity() {
         }
         if (lockGuard()) return
         if (prefs.autoPurge) db.purgeTrash(30)
+        AutoBackup.runIfDue(this)
         refresh()
+        TrashUndo.take()?.let { showUndo(it) }
     }
 
     private fun newNote(checklist: Boolean) {
@@ -154,12 +195,25 @@ class MainActivity : Activity() {
 
     private fun renderPills() {
         pills.removeAllViews()
-        for (f in Filter.values()) {
-            pills.addView(pill(f.label, active = f == filter) {
+        val labels = db.allLabels()
+        if (labelFilter != null && labels.none { it.equals(labelFilter, ignoreCase = true) }) labelFilter = null
+        fun filterPill(f: Filter) {
+            pills.addView(pill(f.label, active = f == filter && labelFilter == null) {
                 filter = f
+                labelFilter = null
                 refresh()
             }, lp(WRAP, WRAP).apply { rightMargin = dp(8) })
         }
+        filterPill(Filter.ALL)
+        filterPill(Filter.PINNED)
+        for (l in labels) {
+            pills.addView(pill("#$l", active = labelFilter.equals(l, ignoreCase = true)) {
+                filter = Filter.ALL
+                labelFilter = l
+                refresh()
+            }, lp(WRAP, WRAP).apply { rightMargin = dp(8) })
+        }
+        filterPill(Filter.TRASH)
         pills.addView(View(this).apply { setBackgroundColor(P.LINE) },
             lp(dp(1), dp(20)).apply { leftMargin = dp(4); rightMargin = dp(12) })
         pills.addView(pill("Seznam", active = !prefs.tiles) {
@@ -178,13 +232,16 @@ class MainActivity : Activity() {
         val q = search.text.toString().trim().lowercase(Locale.ROOT)
 
         var notes = when (filter) {
-            Filter.ALL -> all.filter { !it.inTrash }
+            Filter.ALL -> all.filter { n ->
+                !n.inTrash && (labelFilter == null || n.labelList().any { it.equals(labelFilter, ignoreCase = true) })
+            }
             Filter.PINNED -> all.filter { !it.inTrash && it.pinned }
             Filter.TRASH -> all.filter { it.inTrash }
         }
         if (q.isNotEmpty()) {
             notes = notes.filter {
-                it.title.lowercase(Locale.ROOT).contains(q) || it.body.lowercase(Locale.ROOT).contains(q)
+                it.title.lowercase(Locale.ROOT).contains(q) || it.body.lowercase(Locale.ROOT).contains(q) ||
+                    it.labels.lowercase(Locale.ROOT).contains(q)
             }
         }
         notes = sorted(notes)
@@ -210,6 +267,7 @@ class MainActivity : Activity() {
                 q.isNotEmpty() -> "Nic nenalezeno"
                 filter == Filter.TRASH -> "Koš je prázdný"
                 filter == Filter.PINNED -> "Žádné připnuté poznámky"
+                labelFilter != null -> "Se štítkem $labelFilter nic není"
                 else -> "Zatím žádné poznámky.\nNovou přidáš tlačítkem +,\npodržením + kontrolní seznam."
             }
             list.addView(label(msg, P.SIZE_ROW, P.DIM).apply {
@@ -250,12 +308,17 @@ class MainActivity : Activity() {
     /** Kompaktní karta: nadpis (vpravo stav seznamu a datum) + 2 řádky náhledu. */
     private fun card(n: Note, tile: Boolean): View {
         val pinned = n.pinned && !n.inTrash
+        val tint = NoteColors.of(n.color)
+        val fill = if (tint == 0) P.SURFACE else blend(P.SURFACE, tint, if (P.light) 0.16f else 0.22f)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(10), dp(14), dp(10))
             background = ripple(
-                if (pinned) rounded(P.SURFACE, dpf(14), P.BLUE, dp(2))
-                else rounded(P.SURFACE, dpf(14), P.LINE, dp(1))
+                when {
+                    pinned -> rounded(fill, dpf(14), P.BLUE, dp(2))
+                    tint != 0 -> rounded(fill, dpf(14), tint, dp(1))
+                    else -> rounded(fill, dpf(14), P.LINE, dp(1))
+                }
             )
         }
 
@@ -263,6 +326,8 @@ class MainActivity : Activity() {
         val preview = n.preview().replace(Regex("\\n\\s*\\n+"), "\n")
 
         val meta = buildList {
+            if (n.remind > System.currentTimeMillis() && !n.inTrash) add("🔔")
+            n.labelList().firstOrNull()?.let { add("#" + it + if (n.labelList().size > 1) "…" else "") }
             if (n.checklist) {
                 val (all, done) = Checklist.counts(n.body)
                 add("$done/$all")
@@ -319,7 +384,7 @@ class MainActivity : Activity() {
                 n.trashed = System.currentTimeMillis()
                 db.save(n)
                 refresh()
-                Toast.makeText(this, "Přesunuto do koše", Toast.LENGTH_SHORT).show()
+                showUndo(n.id)
             }
         ))
     }

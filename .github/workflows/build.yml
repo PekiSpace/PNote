@@ -21,22 +21,53 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # Při prvním běhu se secretem vznikne keystore/pnote.jks zašifrovaný tím heslem a uloží se do repa.
+      # Heslo samo nikde v repu není.
+      - name: Podpisový klíč
+        if: github.repository == 'PekiSpace/PNote'
+        env:
+          PNOTE_KEYSTORE_PASSWORD: ${{ secrets.PNOTE_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$PNOTE_KEYSTORE_PASSWORD" ] || [ -f keystore/pnote.jks ]; then exit 0; fi
+          mkdir -p keystore
+          keytool -genkeypair -keystore keystore/pnote.jks -storetype PKCS12 \
+            -alias pnote -keyalg RSA -keysize 4096 -validity 10000 \
+            -dname "CN=PNote, O=PekiSpace, C=CZ" \
+            -storepass:env PNOTE_KEYSTORE_PASSWORD -keypass:env PNOTE_KEYSTORE_PASSWORD
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add keystore/pnote.jks
+          git commit -m "Podpisový klíč PNote (zašifrovaný heslem ze secretu)"
+          git push
+
       - name: Sestavení
+        env:
+          PNOTE_KEYSTORE_PASSWORD: ${{ secrets.PNOTE_KEYSTORE_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon --stacktrace
 
-      - name: Kontrola – žádná síťová oprávnění
+      - name: Kontrola – podpis a žádná síťová oprávnění
         run: |
+          if [ ! -f app/build/outputs/apk/release/app-release.apk ]; then
+            echo "::error::Chybí secret PNOTE_KEYSTORE_PASSWORD – APK není podepsané, vydání se neudělá"
+            exit 1
+          fi
           APK=app/build/outputs/apk/release/app-release.apk
-          AAPT2=$(ls $ANDROID_HOME/build-tools/*/aapt2 | sort -V | tail -1)
-          $AAPT2 dump permissions $APK | tee perms.txt
+          BT=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs $APK | tee sig.txt
+          if grep -qi "Android Debug" sig.txt; then
+            echo "::error::APK je podepsané ladicím klíčem"
+            exit 1
+          fi
+          "$BT/aapt2" dump permissions $APK | tee perms.txt
           if grep -Ei 'INTERNET|ACCESS_NETWORK_STATE|ACCESS_WIFI_STATE|CHANGE_NETWORK_STATE' perms.txt; then
-            echo "APK obsahuje síťové oprávnění!"
+            echo "::error::APK obsahuje síťové oprávnění!"
             exit 1
           fi
 
       - name: Vydání
+        if: github.repository == 'PekiSpace/PNote'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

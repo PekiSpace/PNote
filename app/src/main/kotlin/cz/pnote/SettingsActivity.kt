@@ -2,6 +2,8 @@ package cz.pnote
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -19,6 +21,7 @@ class SettingsActivity : Activity() {
         private const val REQ_LOCK_ON = 4
         private const val REQ_LOCK_OFF = 5
         private const val REQ_PIN_CHANGE = 6
+        private const val REQ_AUTO_DIR = 7
     }
 
     /** heslo pro právě probíhající export (prázdné = nešifrovaná záloha) */
@@ -178,6 +181,51 @@ class SettingsActivity : Activity() {
                 lp(MATCH, WRAP).apply { topMargin = dp(10) })
         })
 
+        // Automatická záloha
+        content.addView(section(
+            "Automatická záloha",
+            "Jednou denně do složky, kterou vybereš. Drží se posledních 7 záloh, starší se mažou. " +
+                "Heslo zálohy zůstává v telefonu zašifrované."
+        ) { box ->
+            if (prefs.autoBackupDir.isEmpty()) {
+                box.addView(pill("Vybrat složku a zapnout", active = true) { pickAutoDir() }, lp(WRAP, WRAP))
+            } else {
+                val folder = try {
+                    DocumentsContract.getTreeDocumentId(Uri.parse(prefs.autoBackupDir)).substringAfter(':').ifEmpty { "kořen úložiště" }
+                } catch (e: Exception) {
+                    "?"
+                }
+                val state = when {
+                    prefs.autoBackupError.isNotEmpty() -> "Poslední pokus selhal: " + prefs.autoBackupError
+                    prefs.lastAutoBackup > 0 -> "Poslední záloha " + Fmt.date(prefs.lastAutoBackup)
+                    else -> "Zatím žádná záloha"
+                }
+                box.addView(label("Složka: $folder", P.SIZE_ROW), lp(MATCH, WRAP))
+                box.addView(label(
+                    state + " · " + if (prefs.autoBackupPassword.isEmpty()) "bez hesla" else "s heslem",
+                    P.SIZE_LABEL, P.DIM
+                ), lp(MATCH, WRAP).apply { topMargin = dp(4); bottomMargin = dp(10) })
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                row.addView(pill("Zálohovat teď", active = true) {
+                    background { if (AutoBackup.run(applicationContext)) "Záloha hotová" else "Záloha selhala: " + prefs.autoBackupError }
+                }, lp(WRAP, WRAP).apply { rightMargin = dp(8) })
+                row.addView(pill("Jiná složka") { pickAutoDir() }, lp(WRAP, WRAP).apply { rightMargin = dp(8) })
+                row.addView(pill("Heslo") { askAutoPassword(null) }, lp(WRAP, WRAP).apply { rightMargin = dp(8) })
+                row.addView(pill("Vypnout", danger = true) {
+                    releaseAutoDir()
+                    prefs.autoBackupDir = ""
+                    prefs.autoBackupPassword = ""
+                    prefs.autoBackupError = ""
+                    AutoBackup.schedule(this)
+                    render()
+                })
+                box.addView(HorizontalScrollView(this).apply {
+                    isHorizontalScrollBarEnabled = false
+                    addView(row)
+                })
+            }
+        })
+
         // Patička
         val version = try {
             packageManager.getPackageInfo(packageName, 0).versionName
@@ -243,6 +291,44 @@ class SettingsActivity : Activity() {
     }
 
     @Suppress("DEPRECATION")
+    private fun pickAutoDir() {
+        Lock.allowExternal()
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_AUTO_DIR)
+    }
+
+    private fun releaseAutoDir() {
+        val old = prefs.autoBackupDir
+        if (old.isEmpty()) return
+        try {
+            contentResolver.releasePersistableUriPermission(
+                Uri.parse(old),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        } catch (e: Exception) {
+        }
+    }
+
+    /** Heslo automatické zálohy; [dir] = nově vybraná složka, která se zapne až po potvrzení. */
+    private fun askAutoPassword(dir: Uri?) {
+        askPassword(
+            "Heslo automatické zálohy",
+            "S heslem budou zálohy zašifrované. Bez hesla (nech prázdné) budou čitelné. Zapomenuté heslo nejde obnovit.",
+            "Uložit", confirm = true, allowEmpty = true
+        ) { pw ->
+            prefs.autoBackupPassword = pw
+            if (dir != null) {
+                if (prefs.autoBackupDir != dir.toString()) releaseAutoDir()
+                prefs.autoBackupDir = dir.toString()
+                prefs.autoBackupError = ""
+                AutoBackup.schedule(this)
+                background { if (AutoBackup.run(applicationContext)) "Automatická záloha zapnutá, první je hotová" else "Záloha selhala: " + prefs.autoBackupError }
+            } else {
+                render()
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
     private fun pickBackground() {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -304,6 +390,21 @@ class SettingsActivity : Activity() {
             }
             REQ_PIN_CHANGE -> {
                 if (resultCode == RESULT_OK) startLock(LockActivity.SETUP, REQ_LOCK_ON)
+                return
+            }
+            REQ_AUTO_DIR -> {
+                val tree = data?.data
+                if (resultCode == RESULT_OK && tree != null) {
+                    try {
+                        contentResolver.takePersistableUriPermission(
+                            tree,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        )
+                        askAutoPassword(tree)
+                    } catch (e: Exception) {
+                        toast("Do téhle složky nejde trvale zapisovat")
+                    }
+                }
                 return
             }
         }
